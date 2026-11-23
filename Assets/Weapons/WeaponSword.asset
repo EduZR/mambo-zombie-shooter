@@ -1,0 +1,28 @@
+%YAML 1.1
+%TAG !u! tag:unity3d.com,2011:
+--- !u!114 &11400000
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 0}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: 2dfeecf2d07a8a24693a4bc7dae742ec, type: 3}
+  m_Name: WeaponSword
+  m_EditorClassIdentifier: Assembly-CSharp::WeaponData
+  weaponName: Sword
+  weaponType: 7
+  purchaseCost: 200
+  isMelee: 1
+  baseDamage: 50
+  baseFireRate: 0.3
+  baseKnockbackForce: 5
+  baseRange: 3
+  magazineSize: 8
+  maxAmmo: 80
+  visualPrefab: {fileID: 8934806367418078148, guid: bc7c1a041a7345d4f8c7acac403b5533, type: 3}
+  hasScope: 0
+  hasBarrel: 0
+  hasGrip: 0
