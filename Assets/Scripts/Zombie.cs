@@ -16,11 +16,17 @@ public class Zombie : MonoBehaviour
     public float damage = 10f;
     public float attackInterval = 1f; // Time in seconds between attacks
     public bool isBoss = false;
-    
+
+    [Header("Animation Settings")]
+    public float deathDestroyDelay = 2.5f; // Tiempo para que termine la animación Die antes de destruir
+
     private Rigidbody rb;
     private NavMeshAgent agent;
+    private Animator animator;
     private PlayerMovement player;
-    
+
+    private bool isDead = false;
+
     // Variables for handling the knockback so the zombie doesn't walk while flying
     private bool isKnockedBack = false;
     private float knockbackTimer = 0f;
@@ -49,6 +55,14 @@ public class Zombie : MonoBehaviour
     private bool isShocked = false;
     private float shockSlowTimer = 0f;
 
+    // Hashes de parámetros del Animator para mejor rendimiento
+    private static readonly int SpeedHash = Animator.StringToHash("Speed");
+    private static readonly int IsKnockedBackHash = Animator.StringToHash("IsKnockedBack");
+    private static readonly int AttackHash = Animator.StringToHash("Attack");
+    private static readonly int AttackIndexHash = Animator.StringToHash("AttackIndex");
+    private static readonly int TakeDamageHash = Animator.StringToHash("TakeDamage");
+    private static readonly int DieHash = Animator.StringToHash("Die");
+
     public bool IsImmobilized => stunTimer > 0f;
 
     void Start()
@@ -56,7 +70,13 @@ public class Zombie : MonoBehaviour
         currentHealth = maxHealth;
         rb = GetComponent<Rigidbody>();
         agent = GetComponent<NavMeshAgent>();
-        
+        animator = GetComponentInChildren<Animator>();
+
+        if (animator != null)
+        {
+            animator.applyRootMotion = false;
+        }
+
         // Adjust the NavMeshAgent height offset automatically based on local scale
         if (agent != null)
         {
@@ -65,13 +85,15 @@ public class Zombie : MonoBehaviour
 
         // Find the player automatically in the scene
         player = FindObjectOfType<PlayerMovement>();
-        
+
         // We freeze X and Y rotations so it doesn't roll like a ball.
         rb.constraints = RigidbodyConstraints.FreezeRotationX | RigidbodyConstraints.FreezeRotationY;
     }
 
     void FixedUpdate()
     {
+        if (isDead) return;
+
         // Decrement stun cooldown
         if (electricStunCooldown > 0f)
         {
@@ -97,7 +119,7 @@ public class Zombie : MonoBehaviour
         // Killzone: If the zombie falls off the map, destroy it instantly
         if (transform.position.y < -5f)
         {
-            Die();
+            Die(true);
             return;
         }
 
@@ -111,13 +133,13 @@ public class Zombie : MonoBehaviour
             {
                 currentHealth -= 5f; // Deal 5 poison damage
                 Debug.Log($"Zombie taking Poison DoT. Health remaining: {currentHealth}");
-                
+
                 if (currentHealth <= 0)
                 {
                     Die();
                     return;
                 }
-                
+
                 poisonTickTimer = 1f; // Tick every 1 second
             }
 
@@ -137,13 +159,13 @@ public class Zombie : MonoBehaviour
             {
                 currentHealth -= 8f; // Deal 8 burn damage (stronger than poison)
                 Debug.Log($"Zombie taking Burning DoT. Health remaining: {currentHealth}");
-                
+
                 if (currentHealth <= 0)
                 {
                     Die();
                     return;
                 }
-                
+
                 burnTickTimer = 1f; // Tick every 1 second
             }
 
@@ -157,13 +179,15 @@ public class Zombie : MonoBehaviour
         if (stunTimer > 0f)
         {
             stunTimer -= Time.fixedDeltaTime;
-            
+
             // Disable agent so NavMesh doesn't fight physics/gravity
             if (agent != null && agent.enabled)
             {
                 agent.enabled = false;
             }
-            
+
+            UpdateAnimatorMovement(0f, isKnockedBack);
+
             // Stop X and Z movement but keep gravity (Y) - ONLY if not currently flying in knockback!
             if (!isKnockedBack)
             {
@@ -172,24 +196,27 @@ public class Zombie : MonoBehaviour
             return;
         }
 
-        // 2. KNOCKBACK LOGIC (Stunned by punch)
+        // 2. KNOCKBACK LOGIC (Stunned by punch) -> Reproduce WalkBWD mientras retrocede
         if (isKnockedBack)
         {
             knockbackTimer -= Time.fixedDeltaTime;
-            
+
             // Disable agent so Rigidbody physics can throw the zombie
             if (agent != null && agent.enabled)
             {
                 agent.enabled = false;
             }
-            
+
+            UpdateAnimatorMovement(0f, true);
+
             // Only end knockback state if the timer is done AND the zombie has stopped sliding (low horizontal velocity)
             float horizontalSpeed = new Vector3(rb.linearVelocity.x, 0f, rb.linearVelocity.z).magnitude;
             if (knockbackTimer <= 0 && horizontalSpeed < 0.5f)
             {
                 isKnockedBack = false;
+                UpdateAnimatorMovement(0f, false);
             }
-            return; 
+            return;
         }
 
         // 3. NORMAL CHASE LOGIC (Using NavMesh)
@@ -197,8 +224,6 @@ public class Zombie : MonoBehaviour
         {
             if (!agent.enabled)
             {
-                // Check if the zombie is currently on or very close to the NavMesh before enabling it
-                // This prevents the zombie from getting stuck on borders or floating in the air
                 NavMeshHit hit;
                 if (NavMesh.SamplePosition(transform.position, out hit, 1.0f, NavMesh.AllAreas))
                 {
@@ -206,22 +231,31 @@ public class Zombie : MonoBehaviour
                 }
                 else
                 {
-                    // The zombie is in the air or has fallen off the edge, let physics/gravity take care of it
+                    UpdateAnimatorMovement(0f, false);
                     return;
                 }
             }
-            
+
             if (agent.enabled && agent.isOnNavMesh)
             {
                 // Multiplicative slow calculation
                 float activeSpeed = moveSpeed;
                 if (isPoisoned) activeSpeed *= 0.7f; // 30% slow
                 if (isShocked) activeSpeed *= 0.85f; // 15% slow (Voltade Level 3)
-                
+
                 agent.speed = activeSpeed;
                 agent.SetDestination(player.transform.position);
+
+                UpdateAnimatorMovement(agent.velocity.magnitude, false);
             }
         }
+    }
+
+    private void UpdateAnimatorMovement(float speed, bool knockedBack)
+    {
+        if (animator == null) return;
+        animator.SetFloat(SpeedHash, speed);
+        animator.SetBool(IsKnockedBackHash, knockedBack);
     }
 
     // --- ATTACK SYSTEM BY PHYSICAL CONTACT ---
@@ -237,8 +271,8 @@ public class Zombie : MonoBehaviour
 
     void TryToAttack(GameObject target)
     {
-        // If the zombie is immobilized or knocked back, it cannot attack
-        if (IsImmobilized || isKnockedBack) return;
+        // If the zombie is dead, immobilized or knocked back, it cannot attack
+        if (isDead || IsImmobilized || isKnockedBack) return;
 
         // Check attack cooldown
         if (Time.time - lastAttackTime >= attackInterval)
@@ -269,6 +303,13 @@ public class Zombie : MonoBehaviour
                         return; // Blocks dealing damage to player
                     }
 
+                    // Disparar animación de ataque (Attack1 o Attack2 al azar)
+                    if (animator != null)
+                    {
+                        animator.SetInteger(AttackIndexHash, Random.Range(0, 2));
+                        animator.SetTrigger(AttackHash);
+                    }
+
                     playerHealth.TakeDamage(damage);
                     lastAttackTime = Time.time; // Reset attack timer
                 }
@@ -287,12 +328,14 @@ public class Zombie : MonoBehaviour
     // Called by companion or static shield to freeze this zombie
     public void Immobilize(float duration)
     {
+        if (isDead) return;
         stunTimer = duration;
     }
 
     // Called by gas grenades/DoT areas to poison the zombie without physical knockback
     public void ApplyPoison()
     {
+        if (isDead) return;
         isPoisoned = true;
         poisonTimer = 5f;
         poisonTickTimer = 1f;
@@ -301,15 +344,18 @@ public class Zombie : MonoBehaviour
     // Called by Dash electric trail (Voltade/Blue Perk Level 3)
     public void ApplyShock(float damage, float duration)
     {
+        if (isDead) return;
         isShocked = true;
         shockSlowTimer = duration;
-        
+
         TakeDamage(damage);
     }
 
     // Called by DoT areas to apply pure damage without knockback
     public void TakeDamage(float amount)
     {
+        if (isDead) return;
+
         // Instantiate damage text (minimum threshold of 0.5 to avoid spamming tiny floats)
         if (damageTextPrefab != null && amount > 0.5f)
         {
@@ -322,12 +368,20 @@ public class Zombie : MonoBehaviour
         if (currentHealth <= 0)
         {
             Die();
+            return;
+        }
+
+        if (animator != null && amount > 0.5f)
+        {
+            animator.SetTrigger(TakeDamageHash);
         }
     }
 
     // Main TakeHit method supporting the new 3-Level Perk system
     public void TakeHit(Vector3 hitDirection, float hitForce, float damage, bool isFire, bool isElectric, bool isPoison)
     {
+        if (isDead) return;
+
         // 1. Apply fire status effect
         if (isFire)
         {
@@ -367,16 +421,23 @@ public class Zombie : MonoBehaviour
 
         // Subtract health and check for death BEFORE applying physics
         currentHealth -= damage;
-        
+
         if (currentHealth <= 0)
         {
             Die();
             return; // Stop doing physics if dead
         }
 
+        // Disparar animación de recibir daño
+        if (animator != null)
+        {
+            animator.SetTrigger(TakeDamageHash);
+        }
+
         // Stun the zombie for half a second so the physics force can push it
         isKnockedBack = true;
         knockbackTimer = 0.5f;
+        UpdateAnimatorMovement(0f, true);
 
         // Reset velocity so if it gets hit in mid-air, it reacts instantly to the new force
         rb.linearVelocity = Vector3.zero;
@@ -393,9 +454,24 @@ public class Zombie : MonoBehaviour
         TakeHit(hitDirection, hitForce, damage, isFire, false, isPoison);
     }
 
-    private void Die()
+    private void Die(bool instantDestroy = false)
     {
+        if (isDead) return;
+        isDead = true;
+
         Debug.Log("Zombie destroyed! Memory freed.");
+
+        // Desactivar navegación, físicas y colisiones para que el cadáver no bloquee ni ataque
+        if (agent != null) agent.enabled = false;
+        if (rb != null)
+        {
+            rb.linearVelocity = Vector3.zero;
+            rb.isKinematic = true;
+        }
+        foreach (Collider col in GetComponentsInChildren<Collider>())
+        {
+            col.enabled = false;
+        }
 
         // Heal player on kill if Green Perk Lvl 2 is active
         if (player != null)
@@ -430,15 +506,23 @@ public class Zombie : MonoBehaviour
         {
             PropagateFire();
         }
-        
+
         // Award points for killing a zombie
         if (ScoreManager.Instance != null)
         {
             ScoreManager.Instance.AddPoints(100);
         }
 
-        // Destruir este objeto para limpiar la memoria
-        Destroy(gameObject);
+        if (instantDestroy || animator == null)
+        {
+            Destroy(gameObject);
+        }
+        else
+        {
+            animator.SetBool(IsKnockedBackHash, false);
+            animator.SetTrigger(DieHash);
+            Destroy(gameObject, deathDestroyDelay);
+        }
     }
 
     private void PropagateFire()
@@ -450,7 +534,7 @@ public class Zombie : MonoBehaviour
         foreach (Collider col in colliders)
         {
             Zombie otherZombie = col.GetComponent<Zombie>();
-            if (otherZombie != null && otherZombie != this && !otherZombie.isBurning)
+            if (otherZombie != null && otherZombie != this && !otherZombie.isDead && !otherZombie.isBurning)
             {
                 float dist = Vector3.Distance(transform.position, otherZombie.transform.position);
                 if (dist < nearestDist)
