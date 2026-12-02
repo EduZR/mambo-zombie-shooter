@@ -16,6 +16,9 @@ public class PlayerWeaponManager : MonoBehaviour
     public float baseReloadDuration = 1.8f;
     private bool isReloading = false;
 
+    [Header("Animation")]
+    public Animator animator;
+
     // Runtime tracking ammo for each slot
     private int[] magazineAmmo = new int[2];
     private int[] reserveAmmo = new int[2];
@@ -26,16 +29,28 @@ public class PlayerWeaponManager : MonoBehaviour
 
     private PlayerCombat playerCombat;
     private PlayerMovement playerMovement;
+    private PlayerHealth playerHealth;
+
+    private static readonly int ShootHash = Animator.StringToHash("Shoot");
+    private static readonly int ReloadHash = Animator.StringToHash("Reload");
 
     public WeaponData CurrentWeapon => weaponSlots[currentSlotIndex];
     public int CurrentClipAmmo => magazineAmmo[currentSlotIndex];
     public int CurrentReserveAmmo => reserveAmmo[currentSlotIndex];
     public bool IsReloading => isReloading;
 
+    private bool IsPlayerDead => playerHealth != null && playerHealth.currentHealth <= 0f;
+
     void Start()
     {
         playerCombat = GetComponent<PlayerCombat>();
         playerMovement = GetComponent<PlayerMovement>();
+        playerHealth = GetComponent<PlayerHealth>();
+
+        if (animator == null)
+        {
+            animator = GetComponentInChildren<Animator>();
+        }
 
         // Initialize ammo for any starting weapons in slots
         for (int i = 0; i < weaponSlots.Length; i++)
@@ -54,7 +69,7 @@ public class PlayerWeaponManager : MonoBehaviour
 
     void Update()
     {
-        if (CurrentWeapon == null || isReloading) return;
+        if (IsPlayerDead || CurrentWeapon == null || isReloading) return;
 
         // New Input System references
         var mouse = Mouse.current;
@@ -104,7 +119,7 @@ public class PlayerWeaponManager : MonoBehaviour
 
     public void TryShoot()
     {
-        if (isReloading || CurrentWeapon == null || CurrentWeapon.isMelee) return;
+        if (IsPlayerDead || isReloading || CurrentWeapon == null || CurrentWeapon.isMelee) return;
 
         // Check rate of fire
         if (Time.time - lastShootTime < CurrentWeapon.GetFireRate()) return;
@@ -118,6 +133,7 @@ public class PlayerWeaponManager : MonoBehaviour
 
         lastShootTime = Time.time;
         magazineAmmo[currentSlotIndex]--;
+        TriggerShootAnimation();
 
         // Trigger the appropriate fire mechanism
         switch (CurrentWeapon.weaponType)
@@ -139,7 +155,7 @@ public class PlayerWeaponManager : MonoBehaviour
 
     public void TryReload()
     {
-        if (isReloading || CurrentWeapon == null || CurrentWeapon.isMelee) return;
+        if (IsPlayerDead || isReloading || CurrentWeapon == null || CurrentWeapon.isMelee) return;
         
         // Don't reload if magazine is full or reserve is empty
         if (magazineAmmo[currentSlotIndex] == CurrentWeapon.magazineSize || reserveAmmo[currentSlotIndex] <= 0) return;
@@ -151,6 +167,7 @@ public class PlayerWeaponManager : MonoBehaviour
     {
         isReloading = true;
         float duration = CurrentWeapon.GetReloadDuration(baseReloadDuration);
+        TriggerReloadAnimation();
         Debug.Log($"[Weapon] Reloading current weapon... ({duration}s)");
 
         yield return new WaitForSeconds(duration);
@@ -163,6 +180,26 @@ public class PlayerWeaponManager : MonoBehaviour
 
         isReloading = false;
         Debug.Log("[Weapon] Reload complete!");
+    }
+
+    public void TriggerShootAnimation()
+    {
+        if (IsPlayerDead) return;
+        if (animator == null) animator = GetComponentInChildren<Animator>();
+        if (animator != null)
+        {
+            animator.SetTrigger(ShootHash);
+        }
+    }
+
+    private void TriggerReloadAnimation()
+    {
+        if (IsPlayerDead) return;
+        if (animator == null) animator = GetComponentInChildren<Animator>();
+        if (animator != null)
+        {
+            animator.SetTrigger(ReloadHash);
+        }
     }
 
     public void SwitchWeapon()
@@ -353,6 +390,7 @@ public class PlayerWeaponManager : MonoBehaviour
         // 3 shot burst
         for (int i = 0; i < 3; i++)
         {
+            if (IsPlayerDead) yield break;
             FireSingleRaycast();
             yield return new WaitForSeconds(0.08f);
         }

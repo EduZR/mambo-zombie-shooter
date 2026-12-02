@@ -7,6 +7,10 @@ public class PlayerHealth : MonoBehaviour
     public float maxHealth = 100f;
     [HideInInspector] public float currentHealth;
 
+    [Header("Animation")]
+    public Animator animator;
+    public float deathReloadDelay = 1.5f; // Tiempo para ver la animación de muerte antes de recargar
+
     [Header("Green Perk (Genex) Levels")]
     public int greenPerkLevel = 0; 
     public float regenDelay = 8f;   // Seconds before regen starts (Lvl 2)
@@ -21,19 +25,31 @@ public class PlayerHealth : MonoBehaviour
     private float lastDamageTime = 0f;
     private bool isInvulnerable = false;
     private float invulnerableTimer = 0f;
+    private bool isDead = false;
 
     // Emergency Shield (Green Lvl 3) variables
     private bool isEmergencyShieldActive = false;
     private float emergencyShieldTimer = 0f;
     private float emergencyShieldCooldown = 0f;
 
+    private static readonly int TakeDamageHash = Animator.StringToHash("TakeDamage");
+    private static readonly int DieHash = Animator.StringToHash("Die");
+    private static readonly int SpeedHash = Animator.StringToHash("Speed");
+
     void Start()
     {
         currentHealth = maxHealth;
+
+        if (animator == null)
+        {
+            animator = GetComponentInChildren<Animator>();
+        }
     }
 
     void Update()
     {
+        if (isDead) return;
+
         // 1. Passive regeneration logic (Green Perk Level 2) - Regenerates up to 50% of Max Health
         if (greenPerkLevel >= 2 && currentHealth < (maxHealth / 2f))
         {
@@ -74,6 +90,8 @@ public class PlayerHealth : MonoBehaviour
 
     public void Heal(float amount)
     {
+        if (isDead) return;
+
         currentHealth += amount;
         currentHealth = Mathf.Min(currentHealth, maxHealth);
         Debug.Log($"Player healed! HP: {currentHealth}/{maxHealth}");
@@ -81,7 +99,7 @@ public class PlayerHealth : MonoBehaviour
 
     public void TakeDamage(float amount)
     {
-        if (isInvulnerable) return;
+        if (isInvulnerable || isDead) return;
 
         // Apply emergency shield (Green Perk Lvl 3): 50% damage reduction
         if (isEmergencyShieldActive)
@@ -119,6 +137,10 @@ public class PlayerHealth : MonoBehaviour
                 Die();
             }
         }
+        else if (animator != null && amount > 0.1f)
+        {
+            animator.SetTrigger(TakeDamageHash);
+        }
     }
 
     public void BuyGreenPerk()
@@ -126,20 +148,20 @@ public class PlayerHealth : MonoBehaviour
         if (greenPerkLevel == 0)
         {
             greenPerkLevel = 1;
-            maxHealth = 150f; // Increase max health
-            currentHealth = maxHealth; // Heal to full
+            maxHealth = 150f;
+            currentHealth = maxHealth;
             Debug.Log("Genex Level 1: Max Health increased to 150.");
         }
         else if (greenPerkLevel == 1)
         {
             greenPerkLevel = 2;
-            currentHealth = maxHealth; // Heal to full
+            currentHealth = maxHealth;
             Debug.Log("Genex Level 2: Passive health regeneration (up to 50% max HP) active.");
         }
         else if (greenPerkLevel == 2)
         {
             greenPerkLevel = 3;
-            currentHealth = maxHealth; // Heal to full
+            currentHealth = maxHealth;
             Debug.Log("Genex Level 3: Emergency Iron Skin shield (50% reduction under 30% health) unlocked.");
         }
     }
@@ -165,23 +187,19 @@ public class PlayerHealth : MonoBehaviour
 
     private void TriggerRevive()
     {
-        // Level 3 revives with 75% HP, levels 1 & 2 revive with 50% HP
         currentHealth = (yellowPerkLevel >= 3) ? (maxHealth * 0.75f) : (maxHealth * 0.5f);
 
         isInvulnerable = true;
         invulnerableTimer = reviveInvulnDuration;
 
-        // Epic slow motion: time slows to 0.2f for 0.3s real-time
         Time.timeScale = 0.2f;
         StartCoroutine(RestoreTimeScale(0.3f));
 
         Debug.Log("PHOENIX REVIVE ACTIVATED! Emitting defensive shockwave...");
 
-        // Determine shockwave power
         float shockwaveDamage = (yellowPerkLevel >= 2) ? 100f : 0f;
         bool shockwaveIgnites = (yellowPerkLevel >= 2);
 
-        // Emit defensive shockwave: Find all zombies in radius and push them away
         Collider[] colliders = Physics.OverlapSphere(transform.position, revivePushRadius);
         foreach (Collider col in colliders)
         {
@@ -189,14 +207,11 @@ public class PlayerHealth : MonoBehaviour
             if (zombie != null)
             {
                 Vector3 pushDirection = (zombie.transform.position - transform.position).normalized;
-                pushDirection.y = 0.5f; // Lift slightly
-                
-                // Deal massive damage + ignite if Lvl 2+
+                pushDirection.y = 0.5f;
                 zombie.TakeHit(pushDirection.normalized, revivePushForce, shockwaveDamage, shockwaveIgnites, false, false);
             }
         }
 
-        // Consume the perk on use
         yellowPerkLevel = 0;
     }
 
@@ -209,11 +224,31 @@ public class PlayerHealth : MonoBehaviour
 
     void Die()
     {
-        Debug.Log("GAME OVER! Reloading scene...");
+        if (isDead) return;
+        isDead = true;
+
+        Debug.Log("GAME OVER! Playing death animation...");
+
+        if (animator != null)
+        {
+            animator.SetFloat(SpeedHash, 0f);
+            animator.ResetTrigger(TakeDamageHash);
+            animator.SetTrigger(DieHash);
+        }
+
+        StartCoroutine(ReloadSceneAfterDelay());
+    }
+
+    private System.Collections.IEnumerator ReloadSceneAfterDelay()
+    {
+        yield return new WaitForSecondsRealtime(deathReloadDelay);
+        Time.timeScale = 1.0f;
+
         if (ScoreManager.Instance != null)
         {
             ScoreManager.Instance.ResetPoints();
         }
+
         SceneManager.LoadScene(SceneManager.GetActiveScene().name);
     }
 }

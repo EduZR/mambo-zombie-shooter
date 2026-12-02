@@ -10,6 +10,9 @@ public class PlayerMovement : MonoBehaviour
     public FloatingJoystick joystick; 
     public FloatingJoystick aimJoystick; // Right joystick for aiming/shooting 
 
+    [Header("Animation")]
+    public Animator animator;
+
     [Header("Perk Azul (Stamin-Up)")]
     public int bluePerkLevel = 0;
     public bool hasBluePerk => bluePerkLevel >= 1;
@@ -20,6 +23,7 @@ public class PlayerMovement : MonoBehaviour
     public float DashCooldownPct => Mathf.Clamp01(cooldownTimer / dashCooldown);
 
     private Rigidbody rb;
+    private PlayerHealth playerHealth;
     private Vector3 currentMoveInput = Vector3.zero;
 
     // Dash state controls
@@ -28,9 +32,24 @@ public class PlayerMovement : MonoBehaviour
     private float cooldownTimer = 0f;
     private Vector3 dashDirection = Vector3.zero;
 
+    private static readonly int SpeedHash = Animator.StringToHash("Speed");
+    private static readonly int DashHash = Animator.StringToHash("Dash");
+
     void Start()
     {
         rb = GetComponent<Rigidbody>();
+        playerHealth = GetComponent<PlayerHealth>();
+
+        if (animator == null)
+        {
+            animator = GetComponentInChildren<Animator>();
+        }
+
+        if (animator != null)
+        {
+            animator.applyRootMotion = false;
+        }
+
         // Ensure Z axis is NOT frozen anymore for 3D Isometric movement
         rb.constraints = RigidbodyConstraints.FreezeRotation;
     }
@@ -47,6 +66,13 @@ public class PlayerMovement : MonoBehaviour
 
     void Update()
     {
+        if (playerHealth != null && playerHealth.currentHealth <= 0f)
+        {
+            currentMoveInput = Vector3.zero;
+            UpdateAnimatorSpeed(0f);
+            return;
+        }
+
         // 1. Cooldown Management
         if (cooldownTimer > 0)
         {
@@ -105,7 +131,13 @@ public class PlayerMovement : MonoBehaviour
 
     void FixedUpdate()
     {
-        // Rotate player to face aiming direction (Twin-Stick or PC Mouse), movement or dash direction
+        if (playerHealth != null && playerHealth.currentHealth <= 0f)
+        {
+            rb.linearVelocity = new Vector3(0f, rb.linearVelocity.y, 0f);
+            UpdateAnimatorSpeed(0f);
+            return;
+        }
+
         Vector3 moveDir = isDashing ? dashDirection : currentMoveInput;
         bool isAiming = false;
 
@@ -117,65 +149,8 @@ public class PlayerMovement : MonoBehaviour
             transform.rotation = Quaternion.Slerp(transform.rotation, targetRotation, Time.fixedDeltaTime * 15f);
             isAiming = true;
         }
-        // 2. PC Mouse Aiming (fallback if mouse is active and we aren't moving the right joystick)
-       
-// 2. PC Mouse Aiming - DIAGNOSTIC
-else if (Mouse.current != null &&
-         (aimJoystick == null || aimJoystick.Direction.magnitude <= 0.1f))
-{
-    Vector2 mousePos = Mouse.current.position.ReadValue();
 
-    if (Camera.main == null)
-    {
-        Debug.LogWarning("ERROR: No se encontró una cámara con tag MainCamera");
-        return;
-    }
-
-    Ray ray = Camera.main.ScreenPointToRay(mousePos);
-
-    // Línea amarilla: dirección del rayo de la cámara
-    Debug.DrawRay(ray.origin, ray.direction * 50f, Color.yellow, 2f, false);
-
-    Plane groundPlane = new Plane(
-        Vector3.up,
-        new Vector3(0f, transform.position.y, 0f)
-    );
-
-    if (groundPlane.Raycast(ray, out float rayDistance))
-    {
-        Vector3 lookPoint = ray.GetPoint(rayDistance);
-
-        Vector3 lookDir = lookPoint - transform.position;
-        lookDir.y = 0f;
-
-        // Línea roja: dirección hacia donde debe mirar el personaje
-        Debug.DrawRay(transform.position,lookDir.normalized * 3f,Color.red,2f,false);
-
-        if (lookDir.sqrMagnitude > 0.001f)
-        {
-            Quaternion targetRotation = Quaternion.LookRotation(lookDir);
-            transform.rotation = Quaternion.Slerp(
-                transform.rotation,
-                targetRotation,
-                Time.fixedDeltaTime * 15f
-            );
-
-            isAiming = true;
-        }
-    }
-    else
-    {
-        Debug.LogWarning("ERROR: El rayo no intersecta el plano del suelo");
-    }
-}
-else
-{
-    if (Mouse.current == null)
-        Debug.LogWarning("ERROR: Mouse.current es NULL");
-}
-
-
-        // 3. Fallback to Movement direction if not aiming
+        // 2. Rotate towards Movement or Dash direction if not aiming
         if (!isAiming && moveDir.magnitude > 0.1f)
         {
             Quaternion targetRotation = Quaternion.LookRotation(new Vector3(moveDir.x, 0f, moveDir.z));
@@ -195,7 +170,7 @@ else
         }
         else
         {
-            // Apply normal joystick movement
+            // Apply normal joystick / keyboard movement
             rb.linearVelocity = new Vector3(currentMoveInput.x * moveSpeed, rb.linearVelocity.y, currentMoveInput.z * moveSpeed);
         }
 
@@ -204,6 +179,16 @@ else
         {
             rb.linearVelocity = new Vector3(rb.linearVelocity.x, 6f, rb.linearVelocity.z);
         }
+
+        // Actualizar animación de Idle / Correr según velocidad horizontal real
+        float horizontalSpeed = new Vector3(rb.linearVelocity.x, 0f, rb.linearVelocity.z).magnitude;
+        UpdateAnimatorSpeed(horizontalSpeed);
+    }
+
+    private void UpdateAnimatorSpeed(float speed)
+    {
+        if (animator == null) return;
+        animator.SetFloat(SpeedHash, speed, 0.08f, Time.fixedDeltaTime);
     }
 
     private void ApplyDashElectricTrail()
@@ -240,6 +225,11 @@ else
         isDashing = true;
         dashTimer = dashDuration;
         cooldownTimer = dashCooldown;
+
+        if (animator != null)
+        {
+            animator.SetTrigger(DashHash);
+        }
         
         Debug.Log("DASH EXECUTED!");
     }
