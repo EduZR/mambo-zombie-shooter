@@ -47,13 +47,6 @@ public class PlayerMovement : MonoBehaviour
 
     void Update()
     {
-        if (Mouse.current != null)
-{
-    Debug.Log(
-        "Mouse Position: " + Mouse.current.position.ReadValue() +
-        " | Mouse Delta: " + Mouse.current.delta.ReadValue()
-    );
-}
         // 1. Cooldown Management
         if (cooldownTimer > 0)
         {
@@ -153,13 +146,10 @@ else if (Mouse.current != null &&
         Vector3 lookPoint = ray.GetPoint(rayDistance);
 
         Vector3 lookDir = lookPoint - transform.position;
-        Debug.Log($"Mouse: {mousePos} | " +$"LookPoint: {lookPoint} | " +$"Player: {transform.position} | " +$"LookDir: {lookDir}");
         lookDir.y = 0f;
 
         // Línea roja: dirección hacia donde debe mirar el personaje
         Debug.DrawRay(transform.position,lookDir.normalized * 3f,Color.red,2f,false);
-
-        Debug.Log("MOUSE AIMING FUNCIONANDO");
 
         if (lookDir.sqrMagnitude > 0.001f)
         {

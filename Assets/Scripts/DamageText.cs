@@ -11,6 +11,7 @@ public class DamageText : MonoBehaviour
 
     private TextMeshPro textMesh;
     private Color originalColor;
+    
     private float age = 0f;
 
     void Awake()
