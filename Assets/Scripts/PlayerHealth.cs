@@ -32,17 +32,15 @@ public class PlayerHealth : MonoBehaviour
     private float emergencyShieldTimer = 0f;
     private float emergencyShieldCooldown = 0f;
 
-    private static readonly int TakeDamageHash = Animator.StringToHash("TakeDamage");
-    private static readonly int DieHash = Animator.StringToHash("Die");
-    private static readonly int SpeedHash = Animator.StringToHash("Speed");
+    private PlayerAnimationController animController;
 
     void Start()
     {
         currentHealth = maxHealth;
-
-        if (animator == null)
+        animController = PlayerAnimationController.GetOrAdd(gameObject);
+        if (animator != null && animController.animator == null)
         {
-            animator = GetComponentInChildren<Animator>();
+            animController.animator = animator;
         }
     }
 
@@ -137,9 +135,9 @@ public class PlayerHealth : MonoBehaviour
                 Die();
             }
         }
-        else if (animator != null && amount > 0.1f)
+        else if (animController != null && amount > 0.1f)
         {
-            animator.SetTrigger(TakeDamageHash);
+            animController.TriggerTakeDamage();
         }
     }
 
@@ -229,11 +227,9 @@ public class PlayerHealth : MonoBehaviour
 
         Debug.Log("GAME OVER! Playing death animation...");
 
-        if (animator != null)
+        if (animController != null)
         {
-            animator.SetFloat(SpeedHash, 0f);
-            animator.ResetTrigger(TakeDamageHash);
-            animator.SetTrigger(DieHash);
+            animController.TriggerDie();
         }
 
         StartCoroutine(ReloadSceneAfterDelay());

@@ -21,12 +21,16 @@ public class PlayerCombat : MonoBehaviour
 
     private PlayerMovement playerMovement;
     private PlayerWeaponManager weaponManager;
+    private PlayerHealth playerHealth;
+    private PlayerAnimationController animController;
     private GameObject activeGrenade = null;
 
     void Start()
     {
         playerMovement = GetComponent<PlayerMovement>();
         weaponManager = GetComponent<PlayerWeaponManager>();
+        playerHealth = GetComponent<PlayerHealth>();
+        animController = PlayerAnimationController.GetOrAdd(gameObject);
     }
 
     void OnEnable()
@@ -41,6 +45,8 @@ public class PlayerCombat : MonoBehaviour
 
     void Update()
     {
+        if (playerHealth != null && playerHealth.currentHealth <= 0f) return;
+
         // PC Melee / Punch Input (Right Click)
         if (Mouse.current != null && Mouse.current.rightButton.wasPressedThisFrame)
         {
@@ -50,7 +56,7 @@ public class PlayerCombat : MonoBehaviour
         // Grenade Throw Input (Purple Perk Level 2)
         if (purplePerkLevel >= 2 && Keyboard.current != null && Keyboard.current.gKey.wasPressedThisFrame)
         {
-            ThrowGrenade();
+            TryThrowGrenade();
         }
     }
 
@@ -80,7 +86,8 @@ public class PlayerCombat : MonoBehaviour
 
     private void DetectStrike(LeanFinger finger)
     {
-        // 1. SCREEN FILTER: Ignore left-side swipes (joystick area)
+        // 1. SCREEN FILTER: Ignore left-side swipes (joystick area) or when dead
+        if (playerHealth != null && playerHealth.currentHealth <= 0f) return;
         if (finger.StartScreenPosition.x < Screen.width / 2f)
         {
             return;
@@ -131,6 +138,11 @@ public class PlayerCombat : MonoBehaviour
 
     private void ExecuteStrike(Vector3 forceDirection, float totalForce, float damage, float activeRange)
     {
+        if (animController != null)
+        {
+            animController.TriggerMelee();
+        }
+
         Collider[] hitColliders = Physics.OverlapSphere(transform.position, activeRange);
         bool triggeredExplosion = false;
 
@@ -203,9 +215,21 @@ public class PlayerCombat : MonoBehaviour
         }
     }
 
+    public void TryThrowGrenade()
+    {
+        if (playerHealth != null && playerHealth.currentHealth <= 0f) return;
+        if (purplePerkLevel < 2) return;
+        ThrowGrenade();
+    }
+
     private void ThrowGrenade()
     {
         if (grenadePrefab == null) return;
+
+        if (animController != null)
+        {
+            animController.TriggerThrowGrenade();
+        }
 
         // Destroy previous active grenade if any
         if (activeGrenade != null)

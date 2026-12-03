@@ -29,17 +29,22 @@ public class VendingMachine : MonoBehaviour
     void OnDisable()
     {
         LeanTouch.OnFingerTap -= HandleTap;
+        if (isPlayerInside && UIManager.Instance != null)
+        {
+            UIManager.Instance.HideInteractionPrompt(this);
+        }
     }
 
     void Update()
     {
+        if (!isPlayerInside) return;
+
+        RefreshInteractionPrompt();
+
         // PC Input: E key using the New Input System
-        if (isPlayerInside)
+        if (UnityEngine.InputSystem.Keyboard.current != null && UnityEngine.InputSystem.Keyboard.current.eKey.wasPressedThisFrame)
         {
-            if (UnityEngine.InputSystem.Keyboard.current != null && UnityEngine.InputSystem.Keyboard.current.eKey.wasPressedThisFrame)
-            {
-                TryPurchase();
-            }
+            TryPurchase();
         }
     }
 
@@ -61,6 +66,8 @@ public class VendingMachine : MonoBehaviour
             targetPlayerCombat = other.GetComponent<PlayerCombat>();
             targetPlayerMovement = other.GetComponent<PlayerMovement>();
             
+            RefreshInteractionPrompt();
+
             int currentLevel = GetPlayerPerkLevel();
             if (currentLevel == 0)
             {
@@ -89,7 +96,30 @@ public class VendingMachine : MonoBehaviour
             targetPlayerHealth = null;
             targetPlayerCombat = null;
             targetPlayerMovement = null;
+
+            if (UIManager.Instance != null)
+            {
+                UIManager.Instance.HideInteractionPrompt(this);
+            }
         }
+    }
+
+    private void RefreshInteractionPrompt()
+    {
+        if (UIManager.Instance == null) return;
+
+        int level = GetPlayerPerkLevel();
+        string prompt;
+        if (level == 0)
+            prompt = $"[E / TAP] {machineName} Niv. I - ${cost} PTS";
+        else if (level == 1)
+            prompt = $"[E / TAP] {machineName} Niv. II - ${costLvl2} PTS";
+        else if (level == 2)
+            prompt = $"[E / TAP] {machineName} Niv. III - ${costLvl3} PTS";
+        else
+            prompt = $"{machineName} - NIVEL MÁXIMO";
+
+        UIManager.Instance.ShowInteractionPrompt(prompt, this);
     }
 
     private void TryPurchase()
@@ -100,6 +130,10 @@ public class VendingMachine : MonoBehaviour
         if (currentCost == -1)
         {
             Debug.Log($"[Vending Machine] {machineName} is already fully upgraded!");
+            if (UIManager.Instance != null)
+            {
+                UIManager.Instance.ShowInteractionFeedback($"{machineName} ya está al máximo", new Color(1f, 0.85f, 0.3f));
+            }
             return;
         }
 
@@ -107,10 +141,20 @@ public class VendingMachine : MonoBehaviour
         if (ScoreManager.Instance.SpendPoints(currentCost))
         {
             ApplyUpgrade();
+            RefreshInteractionPrompt();
+            if (UIManager.Instance != null)
+            {
+                int newLvl = GetPlayerPerkLevel();
+                UIManager.Instance.ShowInteractionFeedback($"¡{machineName} Niv. {newLvl} adquirido!", new Color(0.35f, 1f, 0.45f));
+            }
         }
         else
         {
             Debug.Log($"[Vending Machine] Insufficient points! Need {currentCost} PTS.");
+            if (UIManager.Instance != null)
+            {
+                UIManager.Instance.ShowInteractionFeedback($"Puntos insuficientes (${currentCost} PTS)", new Color(1f, 0.35f, 0.35f));
+            }
         }
     }
 

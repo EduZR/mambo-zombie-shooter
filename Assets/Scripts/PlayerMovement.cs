@@ -24,6 +24,7 @@ public class PlayerMovement : MonoBehaviour
 
     private Rigidbody rb;
     private PlayerHealth playerHealth;
+    private PlayerAnimationController animController;
     private Vector3 currentMoveInput = Vector3.zero;
 
     // Dash state controls
@@ -32,22 +33,14 @@ public class PlayerMovement : MonoBehaviour
     private float cooldownTimer = 0f;
     private Vector3 dashDirection = Vector3.zero;
 
-    private static readonly int SpeedHash = Animator.StringToHash("Speed");
-    private static readonly int DashHash = Animator.StringToHash("Dash");
-
     void Start()
     {
         rb = GetComponent<Rigidbody>();
         playerHealth = GetComponent<PlayerHealth>();
-
-        if (animator == null)
+        animController = PlayerAnimationController.GetOrAdd(gameObject);
+        if (animator != null && animController.animator == null)
         {
-            animator = GetComponentInChildren<Animator>();
-        }
-
-        if (animator != null)
-        {
-            animator.applyRootMotion = false;
+            animController.animator = animator;
         }
 
         // Ensure Z axis is NOT frozen anymore for 3D Isometric movement
@@ -69,7 +62,6 @@ public class PlayerMovement : MonoBehaviour
         if (playerHealth != null && playerHealth.currentHealth <= 0f)
         {
             currentMoveInput = Vector3.zero;
-            UpdateAnimatorSpeed(0f);
             return;
         }
 
@@ -134,7 +126,6 @@ public class PlayerMovement : MonoBehaviour
         if (playerHealth != null && playerHealth.currentHealth <= 0f)
         {
             rb.linearVelocity = new Vector3(0f, rb.linearVelocity.y, 0f);
-            UpdateAnimatorSpeed(0f);
             return;
         }
 
@@ -179,16 +170,6 @@ public class PlayerMovement : MonoBehaviour
         {
             rb.linearVelocity = new Vector3(rb.linearVelocity.x, 6f, rb.linearVelocity.z);
         }
-
-        // Actualizar animación de Idle / Correr según velocidad horizontal real
-        float horizontalSpeed = new Vector3(rb.linearVelocity.x, 0f, rb.linearVelocity.z).magnitude;
-        UpdateAnimatorSpeed(horizontalSpeed);
-    }
-
-    private void UpdateAnimatorSpeed(float speed)
-    {
-        if (animator == null) return;
-        animator.SetFloat(SpeedHash, speed, 0.08f, Time.fixedDeltaTime);
     }
 
     private void ApplyDashElectricTrail()
@@ -226,9 +207,9 @@ public class PlayerMovement : MonoBehaviour
         dashTimer = dashDuration;
         cooldownTimer = dashCooldown;
 
-        if (animator != null)
+        if (animController != null)
         {
-            animator.SetTrigger(DashHash);
+            animController.TriggerDash();
         }
         
         Debug.Log("DASH EXECUTED!");

@@ -25,6 +25,10 @@ public class WeaponAttachmentStation : MonoBehaviour
     void OnDisable()
     {
         LeanTouch.OnFingerTap -= HandleTap;
+        if (isPlayerInside && UIManager.Instance != null)
+        {
+            UIManager.Instance.HideInteractionPrompt(this);
+        }
     }
 
     void Update()
@@ -32,6 +36,8 @@ public class WeaponAttachmentStation : MonoBehaviour
         // PC Interaction: Press E to buy
         if (isPlayerInside && targetWeaponManager != null)
         {
+            RefreshInteractionPrompt();
+
             if (UnityEngine.InputSystem.Keyboard.current != null && UnityEngine.InputSystem.Keyboard.current.eKey.wasPressedThisFrame)
             {
                 TryUpgrade();
@@ -56,12 +62,20 @@ public class WeaponAttachmentStation : MonoBehaviour
         if (weapon == null)
         {
             Debug.Log("[Attachment Station] No weapon equipped to upgrade!");
+            if (UIManager.Instance != null)
+            {
+                UIManager.Instance.ShowInteractionFeedback("Equipa un arma de fuego para mejorarla", new Color(1f, 0.85f, 0.3f));
+            }
             return;
         }
 
         if (weapon.isMelee)
         {
             Debug.Log("[Attachment Station] Cannot install gun attachments on a melee weapon!");
+            if (UIManager.Instance != null)
+            {
+                UIManager.Instance.ShowInteractionFeedback("No compatible con armas cuerpo a cuerpo", new Color(1f, 0.85f, 0.3f));
+            }
             return;
         }
 
@@ -83,6 +97,10 @@ public class WeaponAttachmentStation : MonoBehaviour
         if (alreadyHas)
         {
             Debug.Log($"[Attachment Station] Current weapon already has a {attachmentType} installed!");
+            if (UIManager.Instance != null)
+            {
+                UIManager.Instance.ShowInteractionFeedback($"{weapon.weaponName} ya tiene {GetAttachmentDisplayName()}", new Color(1f, 0.85f, 0.3f));
+            }
             return;
         }
 
@@ -107,10 +125,20 @@ public class WeaponAttachmentStation : MonoBehaviour
 
             // Sync visual meshes (toggles Scope, Barrel, Grip 3D children on the weapon model)
             targetWeaponManager.UpdateVisualAttachments();
+            RefreshInteractionPrompt();
+
+            if (UIManager.Instance != null)
+            {
+                UIManager.Instance.ShowInteractionFeedback($"¡{GetAttachmentDisplayName()} instalado en {weapon.weaponName}!", new Color(0.35f, 1f, 0.45f));
+            }
         }
         else
         {
             Debug.Log($"[Attachment Station] Insufficient points! Need {cost} PTS.");
+            if (UIManager.Instance != null)
+            {
+                UIManager.Instance.ShowInteractionFeedback($"Puntos insuficientes (${cost} PTS)", new Color(1f, 0.35f, 0.35f));
+            }
         }
     }
 
@@ -122,6 +150,7 @@ public class WeaponAttachmentStation : MonoBehaviour
             if (targetWeaponManager != null)
             {
                 isPlayerInside = true;
+                RefreshInteractionPrompt();
                 Debug.Log($"[Attachment Station] Near {attachmentType} Upgrade Station. Cost: {cost} PTS. Press E (PC) or Tap (Mobile) to buy!");
             }
         }
@@ -133,6 +162,48 @@ public class WeaponAttachmentStation : MonoBehaviour
         {
             isPlayerInside = false;
             targetWeaponManager = null;
+
+            if (UIManager.Instance != null)
+            {
+                UIManager.Instance.HideInteractionPrompt(this);
+            }
         }
+    }
+
+    private string GetAttachmentDisplayName()
+    {
+        switch (attachmentType)
+        {
+            case AttachmentType.Scope: return "Mira (+20% Rango)";
+            case AttachmentType.Barrel: return "Cañón (+25% Daño)";
+            case AttachmentType.Grip: return "Agarre (+20% Cadencia/Recarga)";
+            default: return attachmentType.ToString();
+        }
+    }
+
+    private void RefreshInteractionPrompt()
+    {
+        if (UIManager.Instance == null || targetWeaponManager == null) return;
+
+        WeaponData weapon = targetWeaponManager.CurrentWeapon;
+        string displayName = GetAttachmentDisplayName();
+        string prompt;
+
+        if (weapon == null || weapon.isMelee)
+        {
+            prompt = $"Estación de {displayName} (Requiere arma de fuego)";
+        }
+        else
+        {
+            bool alreadyHas = (attachmentType == AttachmentType.Scope && weapon.hasScope) ||
+                              (attachmentType == AttachmentType.Barrel && weapon.hasBarrel) ||
+                              (attachmentType == AttachmentType.Grip && weapon.hasGrip);
+
+            prompt = alreadyHas
+                ? $"{weapon.weaponName} ya tiene {displayName}"
+                : $"[E / TAP] Instalar {displayName} - ${cost} PTS";
+        }
+
+        UIManager.Instance.ShowInteractionPrompt(prompt, this);
     }
 }

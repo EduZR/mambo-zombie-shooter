@@ -473,38 +473,33 @@ public class Zombie : MonoBehaviour
             col.enabled = false;
         }
 
-        // Heal player on kill if Green Perk Lvl 2 is active
+        // Heal player on kill (Green Lvl 2), spawn gas cloud (Purple Lvl 3), and propagate fire (Red Lvl 2)
+        PlayerCombat pc = player != null ? player.GetComponent<PlayerCombat>() : FindObjectOfType<PlayerCombat>();
+
         if (player != null)
         {
             PlayerHealth playerHealth = player.GetComponent<PlayerHealth>();
-            if (playerHealth != null)
+            if (playerHealth != null && playerHealth.greenPerkLevel >= 2)
             {
-                if (playerHealth.greenPerkLevel >= 2)
-                {
-                    playerHealth.Heal(2f); // +2 HP on kill
-                }
-
-                // Patient Zero: corpse release gas cloud (Purple Perk Lvl 3)
-                if (isPoisoned && playerHealth.GetComponent<PlayerCombat>() != null)
-                {
-                    PlayerCombat pc = playerHealth.GetComponent<PlayerCombat>();
-                    if (pc.purplePerkLevel >= 3)
-                    {
-                        // Limit to 4 corpse gas clouds in scene to prevent lag
-                        TemporaryGasCloud[] clouds = FindObjectsOfType<TemporaryGasCloud>();
-                        if (clouds.Length < 4)
-                        {
-                            SpawnCorpseGasCloud(pc);
-                        }
-                    }
-                }
+                playerHealth.Heal(2f); // +2 HP on kill
             }
         }
 
-        // Propagate fire on death (Red Perk Lvl 2)
-        if (isBurning)
+        // Patient Zero: corpse releases gas cloud (Purple Perk Lvl 3)
+        if (isPoisoned && pc != null && pc.purplePerkLevel >= 3)
         {
-            PropagateFire();
+            // Limit to 4 corpse gas clouds in scene to prevent lag
+            TemporaryGasCloud[] clouds = FindObjectsOfType<TemporaryGasCloud>();
+            if (clouds.Length < 4)
+            {
+                SpawnCorpseGasCloud(pc);
+            }
+        }
+
+        // Propagate fire on death ONLY when Red Perk Level 2+ is unlocked
+        if (isBurning && pc != null && pc.redPerkLevel >= 2)
+        {
+            PropagateFire(pc);
         }
 
         // Award points for killing a zombie
@@ -525,7 +520,7 @@ public class Zombie : MonoBehaviour
         }
     }
 
-    private void PropagateFire()
+    private void PropagateFire(PlayerCombat pc)
     {
         Collider[] colliders = Physics.OverlapSphere(transform.position, 2f);
         Zombie nearestZombie = null;
@@ -552,7 +547,6 @@ public class Zombie : MonoBehaviour
             nearestZombie.burnTickTimer = 1f;
             Debug.Log("[Impulso Infernal Lvl 2] Fire propagated to nearest zombie!");
 
-            PlayerCombat pc = FindObjectOfType<PlayerCombat>();
             if (pc != null && pc.fireParticlePrefab != null)
             {
                 GameObject p = Instantiate(pc.fireParticlePrefab, nearestZombie.transform.position, Quaternion.identity);

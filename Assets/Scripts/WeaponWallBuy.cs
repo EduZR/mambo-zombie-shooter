@@ -19,6 +19,10 @@ public class WeaponWallBuy : MonoBehaviour
     void OnDisable()
     {
         LeanTouch.OnFingerTap -= HandleTap;
+        if (isPlayerInside && UIManager.Instance != null)
+        {
+            UIManager.Instance.HideInteractionPrompt(this);
+        }
     }
 
     void Update()
@@ -26,6 +30,8 @@ public class WeaponWallBuy : MonoBehaviour
         // PC Interaction: Press E to buy
         if (isPlayerInside && targetWeaponManager != null)
         {
+            RefreshInteractionPrompt();
+
             if (UnityEngine.InputSystem.Keyboard.current != null && UnityEngine.InputSystem.Keyboard.current.eKey.wasPressedThisFrame)
             {
                 TryPurchase();
@@ -46,35 +52,49 @@ public class WeaponWallBuy : MonoBehaviour
     {
         if (ScoreManager.Instance == null || targetWeaponManager == null || weaponToSell == null) return;
 
-        // Check if player already owns this weapon
-        bool alreadyOwns = false;
+        // Check if player already owns this weapon and track its slot index
+        int ownedSlotIndex = -1;
         for (int i = 0; i < targetWeaponManager.weaponSlots.Length; i++)
         {
             if (targetWeaponManager.weaponSlots[i] != null && targetWeaponManager.weaponSlots[i].weaponName == weaponToSell.weaponName)
             {
-                alreadyOwns = true;
+                ownedSlotIndex = i;
                 break;
             }
         }
 
+        bool alreadyOwns = ownedSlotIndex != -1;
         int finalCost = alreadyOwns ? Mathf.RoundToInt(cost * 0.5f) : cost; // Ammo refill is 50% cheaper
 
         if (ScoreManager.Instance.SpendPoints(finalCost))
         {
             if (alreadyOwns)
             {
-                targetWeaponManager.RefillReserveAmmo();
+                targetWeaponManager.RefillReserveAmmo(ownedSlotIndex);
                 Debug.Log($"[Wall Buy] Refilled ammunition for {weaponToSell.weaponName}!");
+                if (UIManager.Instance != null)
+                {
+                    UIManager.Instance.ShowInteractionFeedback($"¡Munición de {weaponToSell.weaponName} recargada!", new Color(0.35f, 1f, 0.45f));
+                }
             }
             else
             {
                 targetWeaponManager.EquipWeapon(weaponToSell);
                 Debug.Log($"[Wall Buy] Purchased and equipped {weaponToSell.weaponName} successfully!");
+                if (UIManager.Instance != null)
+                {
+                    UIManager.Instance.ShowInteractionFeedback($"¡{weaponToSell.weaponName} equipada!", new Color(0.35f, 1f, 0.45f));
+                }
             }
+            RefreshInteractionPrompt();
         }
         else
         {
             Debug.Log($"[Wall Buy] Insufficient points! Need {finalCost} PTS.");
+            if (UIManager.Instance != null)
+            {
+                UIManager.Instance.ShowInteractionFeedback($"Puntos insuficientes (${finalCost} PTS)", new Color(1f, 0.35f, 0.35f));
+            }
         }
     }
 
@@ -87,6 +107,8 @@ public class WeaponWallBuy : MonoBehaviour
             {
                 isPlayerInside = true;
                 
+                RefreshInteractionPrompt();
+
                 // Show console prompt
                 bool alreadyOwns = false;
                 for (int i = 0; i < targetWeaponManager.weaponSlots.Length; i++)
@@ -111,6 +133,33 @@ public class WeaponWallBuy : MonoBehaviour
         {
             isPlayerInside = false;
             targetWeaponManager = null;
+
+            if (UIManager.Instance != null)
+            {
+                UIManager.Instance.HideInteractionPrompt(this);
+            }
         }
+    }
+
+    private void RefreshInteractionPrompt()
+    {
+        if (UIManager.Instance == null || targetWeaponManager == null || weaponToSell == null) return;
+
+        bool alreadyOwns = false;
+        for (int i = 0; i < targetWeaponManager.weaponSlots.Length; i++)
+        {
+            if (targetWeaponManager.weaponSlots[i] != null && targetWeaponManager.weaponSlots[i].weaponName == weaponToSell.weaponName)
+            {
+                alreadyOwns = true;
+                break;
+            }
+        }
+
+        int finalCost = alreadyOwns ? Mathf.RoundToInt(cost * 0.5f) : cost;
+        string prompt = alreadyOwns
+            ? $"[E / TAP] Munición {weaponToSell.weaponName} - ${finalCost} PTS"
+            : $"[E / TAP] Comprar {weaponToSell.weaponName} - ${finalCost} PTS";
+
+        UIManager.Instance.ShowInteractionPrompt(prompt, this);
     }
 }

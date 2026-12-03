@@ -4,11 +4,22 @@ using TMPro;
 
 public class UIManager : MonoBehaviour
 {
+    public static UIManager Instance { get; private set; }
+
     [Header("UI Components")]
     public Slider healthSlider;
     public TextMeshProUGUI scoreText;
     public TextMeshProUGUI roundText;
     public TextMeshProUGUI announcementText; // For alerts like "RESTING (3s)" or "BOSS ROUND!"
+
+    [Header("Weapon & Interaction HUD")]
+    public TextMeshProUGUI ammoText;              // Auto-created under HUDCanvas if left unassigned
+    public TextMeshProUGUI interactionPromptText; // Auto-created at bottom-center if left unassigned
+
+    [Header("Mobile Action Buttons (Auto-linked / Auto-created)")]
+    public Button reloadButton;
+    public Button switchWeaponButton;
+    public Button grenadeButton;
 
     [Header("Dash Cooldown HUD")]
     public Image dashCooldownImage; // Image component with Fill Method set to Radial/Horizontal
@@ -30,7 +41,28 @@ public class UIManager : MonoBehaviour
     private PlayerHealth playerHealth;
     private PlayerMovement playerMovement;
     private PlayerCombat playerCombat;
+    private PlayerWeaponManager weaponManager;
     private WaveManager waveManager;
+
+    // Interaction prompt & temporary feedback state
+    private UnityEngine.Object activePromptSource;
+    private string currentStationPrompt = "";
+    private float feedbackTimer = 0f;
+    private string feedbackMessage = "";
+    private Color feedbackColor = Color.white;
+
+    void Awake()
+    {
+        Instance = this;
+    }
+
+    void OnDestroy()
+    {
+        if (Instance == this)
+        {
+            Instance = null;
+        }
+    }
 
     void Start()
     {
@@ -38,11 +70,21 @@ public class UIManager : MonoBehaviour
         playerHealth = FindObjectOfType<PlayerHealth>();
         playerMovement = FindObjectOfType<PlayerMovement>();
         playerCombat = FindObjectOfType<PlayerCombat>();
+        weaponManager = FindObjectOfType<PlayerWeaponManager>();
         waveManager = FindObjectOfType<WaveManager>();
-        
+
+        EnsureAmmoTextExists();
+        EnsureInteractionPromptExists();
+        EnsureMobileActionButtons();
+
         if (announcementText != null)
         {
             announcementText.gameObject.SetActive(false);
+        }
+
+        if (interactionPromptText != null)
+        {
+            interactionPromptText.gameObject.SetActive(false);
         }
 
         // Turn off perk icons and level texts initially
@@ -74,6 +116,15 @@ public class UIManager : MonoBehaviour
             scoreText.text = $"${ScoreManager.Instance.Points} PTS";
         }
 
+        // 2.2 UPDATE WEAPON & AMMO HUD
+        UpdateWeaponHUD();
+
+        // 2.3 UPDATE MOBILE BUTTON VISIBILITY
+        UpdateMobileButtons();
+
+        // 2.4 UPDATE INTERACTION PROMPT / FEEDBACK
+        UpdateInteractionHUD();
+
         // 2.5 UPDATE DASH COOLDOWN HUD
         if (dashCooldownImage != null && playerMovement != null)
         {
@@ -100,7 +151,6 @@ public class UIManager : MonoBehaviour
                 if (waveManager.IsResting)
                 {
                     announcementText.gameObject.SetActive(true);
-                    // Show remaining rest time rounded to 1 decimal place
                     float remainingTime = Mathf.Max(0f, waveManager.RestTime - waveManager.Timer);
                     announcementText.text = $"NEXT ROUND IN: {remainingTime:F1}s";
                 }
@@ -114,6 +164,308 @@ public class UIManager : MonoBehaviour
                     announcementText.gameObject.SetActive(false);
                 }
             }
+        }
+    }
+
+    public void ShowInteractionPrompt(string message, UnityEngine.Object source)
+    {
+        activePromptSource = source;
+        currentStationPrompt = message;
+    }
+
+    public void ShowInteractionFeedback(string message, Color color, float duration = 1.3f)
+    {
+        feedbackMessage = message;
+        feedbackColor = color;
+        feedbackTimer = duration;
+    }
+
+    public void HideInteractionPrompt(UnityEngine.Object source)
+    {
+        if (source == null || activePromptSource == source)
+        {
+            activePromptSource = null;
+            currentStationPrompt = "";
+        }
+    }
+
+    private void UpdateInteractionHUD()
+    {
+        if (interactionPromptText == null) return;
+
+        if (feedbackTimer > 0f)
+        {
+            feedbackTimer -= Time.deltaTime;
+            interactionPromptText.gameObject.SetActive(true);
+            interactionPromptText.text = feedbackMessage;
+            interactionPromptText.color = feedbackColor;
+            return;
+        }
+
+        if (activePromptSource != null && !string.IsNullOrEmpty(currentStationPrompt))
+        {
+            interactionPromptText.gameObject.SetActive(true);
+            interactionPromptText.text = currentStationPrompt;
+            interactionPromptText.color = new Color(1f, 0.95f, 0.6f);
+        }
+        else
+        {
+            interactionPromptText.gameObject.SetActive(false);
+        }
+    }
+
+    private Transform GetHUDRootTransform()
+    {
+        if (scoreText != null && scoreText.transform.parent != null)
+        {
+            return scoreText.transform.parent;
+        }
+
+        Canvas canvas = GetComponentInParent<Canvas>();
+        return canvas != null ? canvas.transform : transform.parent;
+    }
+
+    private void EnsureAmmoTextExists()
+    {
+        if (ammoText != null) return;
+
+        Transform parentTransform = GetHUDRootTransform();
+        if (parentTransform == null) return;
+
+        GameObject ammoObj = new GameObject("AmmoText");
+        ammoObj.layer = parentTransform.gameObject.layer;
+        ammoObj.transform.SetParent(parentTransform, false);
+
+        RectTransform rt = ammoObj.AddComponent<RectTransform>();
+        rt.anchorMin = new Vector2(1f, 1f);
+        rt.anchorMax = new Vector2(1f, 1f);
+        rt.pivot = new Vector2(1f, 1f);
+        rt.anchoredPosition = new Vector2(-15f, -75f);
+        rt.sizeDelta = new Vector2(340f, 75f);
+
+        ammoText = ammoObj.AddComponent<TextMeshProUGUI>();
+        if (scoreText != null && scoreText.font != null)
+        {
+            ammoText.font = scoreText.font;
+        }
+        ammoText.fontSize = 26f;
+        ammoText.alignment = TextAlignmentOptions.TopRight;
+        ammoText.raycastTarget = false;
+        ammoText.color = Color.white;
+    }
+
+    private void EnsureInteractionPromptExists()
+    {
+        if (interactionPromptText != null) return;
+
+        Transform parentTransform = GetHUDRootTransform();
+        if (parentTransform == null) return;
+
+        GameObject promptObj = new GameObject("InteractionPromptText");
+        promptObj.layer = parentTransform.gameObject.layer;
+        promptObj.transform.SetParent(parentTransform, false);
+
+        RectTransform rt = promptObj.AddComponent<RectTransform>();
+        rt.anchorMin = new Vector2(0.5f, 0f);
+        rt.anchorMax = new Vector2(0.5f, 0f);
+        rt.pivot = new Vector2(0.5f, 0f);
+        rt.anchoredPosition = new Vector2(0f, 75f);
+        rt.sizeDelta = new Vector2(780f, 80f);
+
+        interactionPromptText = promptObj.AddComponent<TextMeshProUGUI>();
+        if (scoreText != null && scoreText.font != null)
+        {
+            interactionPromptText.font = scoreText.font;
+        }
+        interactionPromptText.fontSize = 28f;
+        interactionPromptText.alignment = TextAlignmentOptions.Bottom;
+        interactionPromptText.raycastTarget = false;
+        interactionPromptText.color = new Color(1f, 0.95f, 0.6f);
+    }
+
+    private void EnsureMobileActionButtons()
+    {
+        // Auto-link existing scene buttons if not manually assigned in Inspector
+        if (reloadButton == null)
+        {
+            GameObject reloadObj = GameObject.Find("TryReload");
+            if (reloadObj != null) reloadButton = reloadObj.GetComponent<Button>();
+        }
+
+        if (switchWeaponButton == null)
+        {
+            GameObject switchObj = GameObject.Find("SwitchWeapon");
+            if (switchObj != null) switchWeaponButton = switchObj.GetComponent<Button>();
+        }
+
+        // Auto-create Grenade mobile button (cloned from SwitchWeapon style so it sits above AimJoystick)
+        if (grenadeButton == null && playerCombat != null)
+        {
+            if (switchWeaponButton != null)
+            {
+                GameObject grenadeObj = Instantiate(switchWeaponButton.gameObject, switchWeaponButton.transform.parent);
+                grenadeObj.name = "ThrowGrenadeButton";
+                grenadeObj.transform.SetAsLastSibling(); // Ensure it renders and receives touches above AimJoystick
+
+                RectTransform rt = grenadeObj.GetComponent<RectTransform>();
+                RectTransform switchRt = switchWeaponButton.GetComponent<RectTransform>();
+                if (rt != null && switchRt != null)
+                {
+                    rt.anchoredPosition = switchRt.anchoredPosition + new Vector2(0f, 60f);
+                }
+
+                TextMeshProUGUI label = grenadeObj.GetComponentInChildren<TextMeshProUGUI>();
+                if (label != null)
+                {
+                    label.text = "Granada";
+                }
+
+                grenadeButton = grenadeObj.GetComponent<Button>();
+                if (grenadeButton != null)
+                {
+                    grenadeButton.onClick = new Button.ButtonClickedEvent();
+                    grenadeButton.onClick.AddListener(playerCombat.TryThrowGrenade);
+                }
+            }
+            else
+            {
+                grenadeButton = CreateFallbackActionButton("ThrowGrenadeButton", "Granada", new Vector2(-110f, 220f), playerCombat.TryThrowGrenade);
+            }
+        }
+
+        // Fallback creation if Reload / Switch buttons were removed from the scene
+        if (switchWeaponButton == null && weaponManager != null)
+        {
+            switchWeaponButton = CreateFallbackActionButton("SwitchWeaponButton", "Cambiar arma", new Vector2(-110f, 160f), weaponManager.SwitchWeapon);
+        }
+
+        if (reloadButton == null && weaponManager != null)
+        {
+            reloadButton = CreateFallbackActionButton("ReloadButton", "Recargar", new Vector2(-110f, 100f), weaponManager.TryReload);
+        }
+
+        if (grenadeButton != null)
+        {
+            grenadeButton.gameObject.SetActive(false);
+        }
+    }
+
+    private Button CreateFallbackActionButton(string objName, string labelText, Vector2 bottomRightOffset, UnityEngine.Events.UnityAction action)
+    {
+        Transform parentTransform = GetHUDRootTransform();
+        if (parentTransform == null) return null;
+
+        GameObject btnObj = new GameObject(objName);
+        btnObj.layer = parentTransform.gameObject.layer;
+        btnObj.transform.SetParent(parentTransform, false);
+        btnObj.transform.SetAsLastSibling();
+
+        RectTransform rt = btnObj.AddComponent<RectTransform>();
+        rt.anchorMin = new Vector2(1f, 0f);
+        rt.anchorMax = new Vector2(1f, 0f);
+        rt.pivot = new Vector2(0.5f, 0.5f);
+        rt.anchoredPosition = bottomRightOffset;
+        rt.sizeDelta = new Vector2(160f, 36f);
+
+        Image img = btnObj.AddComponent<Image>();
+        img.color = new Color(0.15f, 0.15f, 0.15f, 0.85f);
+
+        Button btn = btnObj.AddComponent<Button>();
+        btn.targetGraphic = img;
+        btn.onClick.AddListener(action);
+
+        GameObject txtObj = new GameObject("Label");
+        txtObj.layer = parentTransform.gameObject.layer;
+        txtObj.transform.SetParent(btnObj.transform, false);
+
+        RectTransform txtRt = txtObj.AddComponent<RectTransform>();
+        txtRt.anchorMin = Vector2.zero;
+        txtRt.anchorMax = Vector2.one;
+        txtRt.offsetMin = Vector2.zero;
+        txtRt.offsetMax = Vector2.zero;
+
+        TextMeshProUGUI tmp = txtObj.AddComponent<TextMeshProUGUI>();
+        if (scoreText != null && scoreText.font != null)
+        {
+            tmp.font = scoreText.font;
+        }
+        tmp.text = labelText;
+        tmp.fontSize = 20f;
+        tmp.alignment = TextAlignmentOptions.Center;
+        tmp.color = Color.white;
+
+        return btn;
+    }
+
+    private void UpdateMobileButtons()
+    {
+        if (grenadeButton != null)
+        {
+            bool unlockedGrenades = playerCombat != null && playerCombat.purplePerkLevel >= 2;
+            if (grenadeButton.gameObject.activeSelf != unlockedGrenades)
+            {
+                grenadeButton.gameObject.SetActive(unlockedGrenades);
+            }
+        }
+
+        if (reloadButton != null && weaponManager != null)
+        {
+            bool canUseReload = weaponManager.CurrentWeapon != null && !weaponManager.CurrentWeapon.isMelee;
+            if (reloadButton.gameObject.activeSelf != canUseReload)
+            {
+                reloadButton.gameObject.SetActive(canUseReload);
+            }
+        }
+    }
+
+    private void UpdateWeaponHUD()
+    {
+        if (ammoText == null || weaponManager == null) return;
+
+        WeaponData weapon = weaponManager.CurrentWeapon;
+        if (weapon == null)
+        {
+            ammoText.text = "PUÑOS";
+            ammoText.color = Color.white;
+            return;
+        }
+
+        string nameUpper = weapon.weaponName.ToUpper();
+
+        if (weapon.isMelee)
+        {
+            ammoText.text = $"{nameUpper}\nCUERPO A CUERPO";
+            ammoText.color = Color.white;
+            return;
+        }
+
+        int clip = weaponManager.CurrentClipAmmo;
+        int reserve = weaponManager.CurrentReserveAmmo;
+
+        if (weaponManager.IsReloading)
+        {
+            ammoText.text = $"{nameUpper}\nRECARGANDO...";
+            ammoText.color = new Color(1f, 0.85f, 0.2f);
+        }
+        else if (clip <= 0 && reserve <= 0)
+        {
+            ammoText.text = $"{nameUpper}\n0 / 0 (SIN BALAS)";
+            ammoText.color = new Color(1f, 0.3f, 0.3f);
+        }
+        else if (clip <= 0 && reserve > 0)
+        {
+            ammoText.text = $"{nameUpper}\n0 / {reserve} (¡RECARGA!)";
+            ammoText.color = new Color(1f, 0.55f, 0.15f);
+        }
+        else if (reserve <= 0)
+        {
+            ammoText.text = $"{nameUpper}\n{clip} / 0 (SIN RESERVA)";
+            ammoText.color = new Color(1f, 0.85f, 0.35f);
+        }
+        else
+        {
+            ammoText.text = $"{nameUpper}\n{clip} / {reserve}";
+            ammoText.color = Color.white;
         }
     }
 

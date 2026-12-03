@@ -34,11 +34,17 @@ public class MysteryBox : MonoBehaviour
     void OnDisable()
     {
         LeanTouch.OnFingerTap -= HandleTap;
+        if (isPlayerInside && UIManager.Instance != null)
+        {
+            UIManager.Instance.HideInteractionPrompt(this);
+        }
     }
 
     void Update()
     {
         if (!isPlayerInside || targetWeaponManager == null) return;
+
+        RefreshInteractionPrompt();
 
         // PC Interaction: Press E key
         if (UnityEngine.InputSystem.Keyboard.current != null && UnityEngine.InputSystem.Keyboard.current.eKey.wasPressedThisFrame)
@@ -85,6 +91,10 @@ public class MysteryBox : MonoBehaviour
         else
         {
             Debug.Log($"[Mystery Box] Insufficient points! Need {cost} PTS.");
+            if (UIManager.Instance != null)
+            {
+                UIManager.Instance.ShowInteractionFeedback($"Puntos insuficientes (${cost} PTS)", new Color(1f, 0.35f, 0.35f));
+            }
         }
     }
 
@@ -164,6 +174,7 @@ public class MysteryBox : MonoBehaviour
         }
 
         // Equip the weapon
+        string equippedName = selectedWeapon.weaponName;
         targetWeaponManager.EquipWeapon(selectedWeapon);
 
         // Reset Box State
@@ -171,6 +182,11 @@ public class MysteryBox : MonoBehaviour
         selectedWeapon = null;
         currentState = BoxState.Idle;
         Debug.Log("[Mystery Box] Weapon equipped successfully!");
+
+        if (UIManager.Instance != null)
+        {
+            UIManager.Instance.ShowInteractionFeedback($"¡{equippedName} equipada!", new Color(0.35f, 1f, 0.45f));
+        }
     }
 
     private void SpawnVisualPlaceholder(GameObject prefab)
@@ -211,6 +227,7 @@ public class MysteryBox : MonoBehaviour
             if (targetWeaponManager != null)
             {
                 isPlayerInside = true;
+                RefreshInteractionPrompt();
                 
                 if (currentState == BoxState.Idle)
                 {
@@ -230,6 +247,32 @@ public class MysteryBox : MonoBehaviour
         {
             isPlayerInside = false;
             targetWeaponManager = null;
+
+            if (UIManager.Instance != null)
+            {
+                UIManager.Instance.HideInteractionPrompt(this);
+            }
         }
+    }
+
+    private void RefreshInteractionPrompt()
+    {
+        if (UIManager.Instance == null) return;
+
+        string prompt;
+        if (currentState == BoxState.Cycling)
+        {
+            prompt = "Sorteando arma...";
+        }
+        else if (currentState == BoxState.WeaponReady && selectedWeapon != null)
+        {
+            prompt = $"[E / TAP] Equipar {selectedWeapon.weaponName}";
+        }
+        else
+        {
+            prompt = $"[E / TAP] Caja Misteriosa - ${cost} PTS";
+        }
+
+        UIManager.Instance.ShowInteractionPrompt(prompt, this);
     }
 }

@@ -30,9 +30,7 @@ public class PlayerWeaponManager : MonoBehaviour
     private PlayerCombat playerCombat;
     private PlayerMovement playerMovement;
     private PlayerHealth playerHealth;
-
-    private static readonly int ShootHash = Animator.StringToHash("Shoot");
-    private static readonly int ReloadHash = Animator.StringToHash("Reload");
+    private PlayerAnimationController animController;
 
     public WeaponData CurrentWeapon => weaponSlots[currentSlotIndex];
     public int CurrentClipAmmo => magazineAmmo[currentSlotIndex];
@@ -46,10 +44,10 @@ public class PlayerWeaponManager : MonoBehaviour
         playerCombat = GetComponent<PlayerCombat>();
         playerMovement = GetComponent<PlayerMovement>();
         playerHealth = GetComponent<PlayerHealth>();
-
-        if (animator == null)
+        animController = PlayerAnimationController.GetOrAdd(gameObject);
+        if (animator != null && animController.animator == null)
         {
-            animator = GetComponentInChildren<Animator>();
+            animController.animator = animator;
         }
 
         // Initialize ammo for any starting weapons in slots
@@ -158,7 +156,12 @@ public class PlayerWeaponManager : MonoBehaviour
         if (IsPlayerDead || isReloading || CurrentWeapon == null || CurrentWeapon.isMelee) return;
         
         // Don't reload if magazine is full or reserve is empty
-        if (magazineAmmo[currentSlotIndex] == CurrentWeapon.magazineSize || reserveAmmo[currentSlotIndex] <= 0) return;
+        if (magazineAmmo[currentSlotIndex] >= CurrentWeapon.magazineSize) return;
+        if (reserveAmmo[currentSlotIndex] <= 0)
+        {
+            Debug.Log("[Weapon] Cannot reload! No reserve ammo remaining.");
+            return;
+        }
 
         StartCoroutine(ReloadCoroutine());
     }
@@ -184,22 +187,14 @@ public class PlayerWeaponManager : MonoBehaviour
 
     public void TriggerShootAnimation()
     {
-        if (IsPlayerDead) return;
-        if (animator == null) animator = GetComponentInChildren<Animator>();
-        if (animator != null)
-        {
-            animator.SetTrigger(ShootHash);
-        }
+        if (IsPlayerDead || animController == null) return;
+        animController.TriggerShoot();
     }
 
     private void TriggerReloadAnimation()
     {
-        if (IsPlayerDead) return;
-        if (animator == null) animator = GetComponentInChildren<Animator>();
-        if (animator != null)
-        {
-            animator.SetTrigger(ReloadHash);
-        }
+        if (IsPlayerDead || animController == null) return;
+        animController.TriggerReload();
     }
 
     public void SwitchWeapon()
@@ -247,10 +242,18 @@ public class PlayerWeaponManager : MonoBehaviour
 
     public void RefillReserveAmmo()
     {
-        if (CurrentWeapon != null)
+        RefillReserveAmmo(currentSlotIndex);
+    }
+
+    public void RefillReserveAmmo(int slotIndex)
+    {
+        if (slotIndex < 0 || slotIndex >= weaponSlots.Length) return;
+
+        WeaponData weapon = weaponSlots[slotIndex];
+        if (weapon != null)
         {
-            reserveAmmo[currentSlotIndex] = CurrentWeapon.maxAmmo;
-            Debug.Log($"[Weapon] Ammo refilled for {CurrentWeapon.weaponName}.");
+            reserveAmmo[slotIndex] = weapon.maxAmmo;
+            Debug.Log($"[Weapon] Ammo refilled for {weapon.weaponName} (Reserve: {reserveAmmo[slotIndex]}).");
         }
     }
 
