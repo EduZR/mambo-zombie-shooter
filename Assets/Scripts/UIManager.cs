@@ -76,6 +76,7 @@ public class UIManager : MonoBehaviour
         EnsureAmmoTextExists();
         EnsureInteractionPromptExists();
         EnsureMobileActionButtons();
+        GameMenuController.EnsureExists(scoreText != null ? scoreText.font : null);
 
         if (announcementText != null)
         {

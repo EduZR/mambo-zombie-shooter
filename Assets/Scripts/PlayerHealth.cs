@@ -216,7 +216,10 @@ public class PlayerHealth : MonoBehaviour
     private System.Collections.IEnumerator RestoreTimeScale(float delay)
     {
         yield return new WaitForSecondsRealtime(delay);
-        Time.timeScale = 1.0f;
+        if (!GameMenuController.IsInputBlocked)
+        {
+            Time.timeScale = 1.0f;
+        }
         Debug.Log("Phoenix Time scale restored.");
     }
 
@@ -238,6 +241,13 @@ public class PlayerHealth : MonoBehaviour
     private System.Collections.IEnumerator ReloadSceneAfterDelay()
     {
         yield return new WaitForSecondsRealtime(deathReloadDelay);
+
+        if (GameMenuController.Instance != null)
+        {
+            GameMenuController.Instance.ShowGameOver();
+            yield break;
+        }
+
         Time.timeScale = 1.0f;
 
         if (ScoreManager.Instance != null)

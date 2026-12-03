@@ -4,10 +4,12 @@ public class ScoreManager : MonoBehaviour
 {
     public static ScoreManager Instance { get; private set; }
 
-    [Header("Points")]
+    [Header("Points & Stats")]
     [SerializeField] private int points = 0;
+    [SerializeField] private int kills = 0;
 
     public int Points => points;
+    public int Kills => kills;
 
     void Awake()
     {
@@ -42,8 +44,14 @@ public class ScoreManager : MonoBehaviour
         return false;
     }
 
+    public void RegisterKill()
+    {
+        kills++;
+    }
+
     public void ResetPoints()
     {
         points = 0;
+        kills = 0;
     }
 }

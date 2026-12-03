@@ -45,7 +45,7 @@ public class PlayerCombat : MonoBehaviour
 
     void Update()
     {
-        if (playerHealth != null && playerHealth.currentHealth <= 0f) return;
+        if ((playerHealth != null && playerHealth.currentHealth <= 0f) || GameMenuController.IsInputBlocked) return;
 
         // PC Melee / Punch Input (Right Click)
         if (Mouse.current != null && Mouse.current.rightButton.wasPressedThisFrame)
@@ -86,8 +86,8 @@ public class PlayerCombat : MonoBehaviour
 
     private void DetectStrike(LeanFinger finger)
     {
-        // 1. SCREEN FILTER: Ignore left-side swipes (joystick area) or when dead
-        if (playerHealth != null && playerHealth.currentHealth <= 0f) return;
+        // 1. SCREEN FILTER: Ignore left-side swipes (joystick area), when dead, or in menus
+        if ((playerHealth != null && playerHealth.currentHealth <= 0f) || GameMenuController.IsInputBlocked) return;
         if (finger.StartScreenPosition.x < Screen.width / 2f)
         {
             return;

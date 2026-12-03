@@ -88,7 +88,7 @@ public class PlayerWeaponManager : MonoBehaviour
 
     void Update()
     {
-        if (IsPlayerDead || CurrentWeapon == null || isReloading) return;
+        if (IsPlayerDead || GameMenuController.IsInputBlocked || CurrentWeapon == null || isReloading) return;
 
         // New Input System references
         var mouse = Mouse.current;
