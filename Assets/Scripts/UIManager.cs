@@ -2,14 +2,12 @@ using UnityEngine;
 using UnityEngine.UI;
 using TMPro;
 
-[DefaultExecutionOrder(200)]
 public class UIManager : MonoBehaviour
 {
     public static UIManager Instance { get; private set; }
 
     [Header("UI Components")]
     public Slider healthSlider;
-    public TextMeshProUGUI healthValueText; // Auto-created inside healthSlider if left unassigned
     public TextMeshProUGUI scoreText;
     public TextMeshProUGUI roundText;
     public TextMeshProUGUI announcementText; // For alerts like "RESTING (3s)" or "BOSS ROUND!"
@@ -40,25 +38,15 @@ public class UIManager : MonoBehaviour
     public TextMeshProUGUI redLevelText;
     public TextMeshProUGUI purpleLevelText;
 
+    [Header("Neon HUD")]
+    [Tooltip("Rescales the HUD canvas to 1920x1080 reference so it looks the same on every screen.")]
+    public bool scaleHudWithScreen = true;
+
     private PlayerHealth playerHealth;
     private PlayerMovement playerMovement;
     private PlayerCombat playerCombat;
     private PlayerWeaponManager weaponManager;
     private WaveManager waveManager;
-    private Image healthFillImage;
-
-    // Safe Area & Overhead Reload Indicator state
-    private Canvas hudCanvas;
-    private RectTransform hudCanvasRect;
-    private RectTransform safeAreaRect;
-    private Rect lastSafeArea = Rect.zero;
-    private int lastScreenWidth = 0;
-    private int lastScreenHeight = 0;
-
-    private RectTransform overheadReloadRoot;
-    private Image overheadReloadFill;
-    private Material sharedOutlineFontMaterial;
-    private static Sprite s_ringSprite;
 
     // Interaction prompt & temporary feedback state
     private UnityEngine.Object activePromptSource;
@@ -66,6 +54,37 @@ public class UIManager : MonoBehaviour
     private float feedbackTimer = 0f;
     private string feedbackMessage = "";
     private Color feedbackColor = Color.white;
+
+    // Neon HUD pieces built at runtime
+    private Image healthFill;
+    private RectTransform healthFillRect;
+    private RectTransform healthTrailRect;
+    private TextMeshProUGUI healthValueText;
+    private Image healthOutline;
+    private float healthTrailPct = 1f;
+    private float healthTrailDelay;
+    private float lastHealth = -1f;
+    private float hitFlash;
+    private Image damageVignette;
+
+    private GameObject announcementPill;
+    private Image announcementOutline;
+    private GameObject interactionPill;
+    private Image interactionOutline;
+
+    private TextMeshProUGUI weaponNameText;
+    private RectTransform ammoBarFill;
+    private Image ammoBarImage;
+    private Image ammoOutline;
+
+    private Image dashFrame;
+    private TextMeshProUGUI dashLabel;
+
+    private int lastPoints = int.MinValue;
+    private float scorePunch;
+    private int lastRound = int.MinValue;
+    private string lastAnnouncement;
+    private int lastHealthShown = int.MinValue;
 
     void Awake()
     {
@@ -78,12 +97,6 @@ public class UIManager : MonoBehaviour
         {
             Instance = null;
         }
-
-        if (sharedOutlineFontMaterial != null)
-        {
-            Destroy(sharedOutlineFontMaterial);
-            sharedOutlineFontMaterial = null;
-        }
     }
 
     void Start()
@@ -95,21 +108,26 @@ public class UIManager : MonoBehaviour
         weaponManager = FindObjectOfType<PlayerWeaponManager>();
         waveManager = FindObjectOfType<WaveManager>();
 
-        ConfigureResponsiveHUDLayout();
+        if (scoreText != null && NeonUI.FallbackFont == null)
+        {
+            NeonUI.FallbackFont = scoreText.font;
+        }
+
         EnsureAmmoTextExists();
         EnsureInteractionPromptExists();
-        EnsureOverheadReloadIndicatorExists();
         EnsureMobileActionButtons();
         GameMenuController.EnsureExists(scoreText != null ? scoreText.font : null);
 
+        ApplyNeonHUD();
+
         if (announcementText != null)
         {
-            announcementText.gameObject.SetActive(false);
+            SetAnnouncementVisible(false);
         }
 
         if (interactionPromptText != null)
         {
-            interactionPromptText.gameObject.SetActive(false);
+            SetPromptVisible(false);
         }
 
         // Turn off perk icons and level texts initially
@@ -128,42 +146,11 @@ public class UIManager : MonoBehaviour
 
     void Update()
     {
-        // 0. REFRESH MOBILE SAFE AREA IF SCREEN / ORIENTATION CHANGED
-        RefreshSafeAreaIfNeeded();
-
-        // 1. UPDATE HEALTH BAR & NUMERIC HP
-        if (playerHealth != null && healthSlider != null)
-        {
-            healthSlider.maxValue = playerHealth.maxHealth;
-            healthSlider.value = playerHealth.currentHealth;
-
-            float hpPct = playerHealth.maxHealth > 0f
-                ? Mathf.Clamp01(playerHealth.currentHealth / playerHealth.maxHealth)
-                : 0f;
-
-            if (healthFillImage != null)
-            {
-                if (hpPct > 0.55f)
-                    healthFillImage.color = new Color(0.20f, 0.84f, 0.42f, 0.96f);
-                else if (hpPct > 0.28f)
-                    healthFillImage.color = new Color(0.96f, 0.66f, 0.16f, 0.96f);
-                else
-                    healthFillImage.color = new Color(0.92f, 0.23f, 0.23f, 0.96f);
-            }
-
-            if (healthValueText != null)
-            {
-                int curHp = Mathf.CeilToInt(Mathf.Max(0f, playerHealth.currentHealth));
-                int maxHp = Mathf.RoundToInt(playerHealth.maxHealth);
-                healthValueText.text = $"HP  {curHp} / {maxHp}";
-            }
-        }
+        // 1. UPDATE HEALTH BAR
+        UpdateHealthHUD();
 
         // 2. UPDATE SCORE
-        if (ScoreManager.Instance != null && scoreText != null)
-        {
-            scoreText.text = $"${ScoreManager.Instance.Points} PTS";
-        }
+        UpdateScoreHUD();
 
         // 2.2 UPDATE WEAPON & AMMO HUD
         UpdateWeaponHUD();
@@ -177,7 +164,19 @@ public class UIManager : MonoBehaviour
         // 2.5 UPDATE DASH COOLDOWN HUD
         if (dashCooldownImage != null && playerMovement != null)
         {
-            dashCooldownImage.fillAmount = playerMovement.DashCooldownPct;
+            float pct = playerMovement.DashCooldownPct;
+            dashCooldownImage.fillAmount = pct;
+
+            bool ready = pct <= 0.001f;
+            if (dashFrame != null)
+            {
+                float pulse = ready ? 0.85f + 0.15f * Mathf.Sin(Time.unscaledTime * 4f) : 0.35f;
+                dashFrame.color = NeonUI.WithAlpha(NeonUI.Cyan, pulse);
+            }
+            if (dashLabel != null)
+            {
+                dashLabel.color = ready ? NeonUI.Cyan : NeonUI.TextDim;
+            }
         }
 
         // 2.6 UPDATE ACTIVE PERKS AND THEIR LEVELS
@@ -190,37 +189,29 @@ public class UIManager : MonoBehaviour
         // 3. UPDATE ROUND & ANNOUNCEMENTS
         if (waveManager != null)
         {
-            if (roundText != null)
+            if (roundText != null && waveManager.currentRound != lastRound)
             {
-                roundText.text = $"ROUND: {waveManager.currentRound}";
+                lastRound = waveManager.currentRound;
+                roundText.text = $"<size=34%><color={NeonUI.Html(NeonUI.TextDim)}><cspace=0.45em>RONDA</cspace></color></size>\n{lastRound}";
             }
 
             if (announcementText != null)
             {
                 if (waveManager.IsResting)
                 {
-                    announcementText.gameObject.SetActive(true);
                     float remainingTime = Mathf.Max(0f, waveManager.RestTime - waveManager.Timer);
-                    announcementText.text = $"NEXT ROUND IN: {remainingTime:F1}s";
-                    announcementText.color = new Color(1f, 0.86f, 0.32f);
+                    ShowAnnouncement($"SIGUIENTE RONDA EN <color={NeonUI.Html(NeonUI.TextMain)}>{remainingTime:F1}s</color>", NeonUI.Cyan, false);
                 }
                 else if (waveManager.currentRound % 5 == 0)
                 {
-                    announcementText.gameObject.SetActive(true);
-                    announcementText.text = "WARNING! GIANT MINIBOSS ROUND";
-                    announcementText.color = new Color(1f, 0.35f, 0.35f);
+                    ShowAnnouncement("⚠  RONDA DE MINIJEFE GIGANTE  ⚠", NeonUI.Red, true);
                 }
                 else
                 {
-                    announcementText.gameObject.SetActive(false);
+                    SetAnnouncementVisible(false);
                 }
             }
         }
-    }
-
-    void LateUpdate()
-    {
-        UpdateOverheadReloadIndicator();
     }
 
     public void ShowInteractionPrompt(string message, UnityEngine.Object source)
@@ -245,6 +236,140 @@ public class UIManager : MonoBehaviour
         }
     }
 
+    // =========================================================================
+    // PER-FRAME HUD UPDATES
+    // =========================================================================
+
+    private void UpdateHealthHUD()
+    {
+        if (playerHealth == null || healthSlider == null) return;
+
+        float max = Mathf.Max(1f, playerHealth.maxHealth);
+        float cur = Mathf.Clamp(playerHealth.currentHealth, 0f, max);
+        float pct = cur / max;
+
+        healthSlider.maxValue = playerHealth.maxHealth;
+        healthSlider.value = playerHealth.currentHealth;
+
+        float dt = Time.unscaledDeltaTime;
+
+        // Damage flash + delayed "trail" segment that shows how much was just lost
+        if (lastHealth >= 0f && cur < lastHealth - 0.01f)
+        {
+            hitFlash = 1f;
+            healthTrailDelay = 0.35f;
+        }
+        lastHealth = cur;
+
+        if (pct >= healthTrailPct)
+        {
+            healthTrailPct = pct;
+        }
+        else if (healthTrailDelay > 0f)
+        {
+            healthTrailDelay -= dt;
+        }
+        else
+        {
+            healthTrailPct = Mathf.MoveTowards(healthTrailPct, pct, dt * 0.6f);
+        }
+
+        if (healthTrailRect != null)
+        {
+            healthTrailRect.anchorMax = new Vector2(healthTrailPct, 1f);
+        }
+
+        Color barColor = pct > 0.6f
+            ? Color.Lerp(NeonUI.Yellow, NeonUI.Green, (pct - 0.6f) / 0.4f)
+            : Color.Lerp(NeonUI.Red, NeonUI.Yellow, Mathf.Clamp01((pct - 0.25f) / 0.35f));
+
+        if (healthFill != null) healthFill.color = barColor;
+        if (healthOutline != null) healthOutline.color = NeonUI.WithAlpha(barColor, 0.75f);
+
+        int shown = Mathf.CeilToInt(cur);
+        if (healthValueText != null && shown != lastHealthShown)
+        {
+            lastHealthShown = shown;
+            healthValueText.text = $"{shown}<size=55%><color={NeonUI.Html(NeonUI.TextDim)}> / {Mathf.CeilToInt(max)}</color></size>";
+        }
+        if (healthValueText != null)
+        {
+            healthValueText.color = barColor;
+        }
+
+        // Red screen-edge vignette: flash on hit, heartbeat pulse when low
+        hitFlash = Mathf.MoveTowards(hitFlash, 0f, dt * 2.8f);
+        if (damageVignette != null)
+        {
+            float low = pct < 0.35f && cur > 0f ? (0.35f - pct) / 0.35f : 0f;
+            float beat = Mathf.Pow(Mathf.Abs(Mathf.Sin(Time.unscaledTime * 3.2f)), 6f);
+            float a = Mathf.Max(hitFlash * 0.6f, low * (0.35f + 0.4f * beat));
+            damageVignette.color = NeonUI.WithAlpha(NeonUI.Red, a);
+        }
+    }
+
+    private void UpdateScoreHUD()
+    {
+        if (ScoreManager.Instance == null || scoreText == null) return;
+
+        int pts = ScoreManager.Instance.Points;
+        if (pts != lastPoints)
+        {
+            if (lastPoints != int.MinValue && pts > lastPoints) scorePunch = 1f;
+            lastPoints = pts;
+            scoreText.text = $"<size=65%>$</size>{pts}<size=40%><color={NeonUI.Html(NeonUI.TextDim)}> PTS</color></size>";
+        }
+
+        scorePunch = Mathf.MoveTowards(scorePunch, 0f, Time.unscaledDeltaTime * 4f);
+        float s = 1f + scorePunch * scorePunch * 0.18f;
+        scoreText.rectTransform.localScale = new Vector3(s, s, 1f);
+    }
+
+    private void ShowAnnouncement(string message, Color accent, bool urgent)
+    {
+        SetAnnouncementVisible(true);
+
+        if (message != lastAnnouncement)
+        {
+            lastAnnouncement = message;
+            announcementText.text = message;
+        }
+
+        float pulse = urgent ? 0.55f + 0.45f * Mathf.Abs(Mathf.Sin(Time.unscaledTime * 4f)) : 1f;
+        announcementText.color = Color.Lerp(NeonUI.TextMain, accent, urgent ? pulse : 0.15f);
+        if (announcementOutline != null)
+        {
+            announcementOutline.color = NeonUI.WithAlpha(accent, urgent ? pulse : 0.8f);
+        }
+    }
+
+    private void SetAnnouncementVisible(bool visible)
+    {
+        GameObject target = announcementPill != null ? announcementPill : (announcementText != null ? announcementText.gameObject : null);
+        if (target != null && target.activeSelf != visible)
+        {
+            target.SetActive(visible);
+        }
+        if (announcementText != null && !announcementText.gameObject.activeSelf)
+        {
+            announcementText.gameObject.SetActive(true);
+        }
+        if (!visible) lastAnnouncement = null;
+    }
+
+    private void SetPromptVisible(bool visible)
+    {
+        GameObject target = interactionPill != null ? interactionPill : (interactionPromptText != null ? interactionPromptText.gameObject : null);
+        if (target != null && target.activeSelf != visible)
+        {
+            target.SetActive(visible);
+        }
+        if (interactionPromptText != null && !interactionPromptText.gameObject.activeSelf)
+        {
+            interactionPromptText.gameObject.SetActive(true);
+        }
+    }
+
     private void UpdateInteractionHUD()
     {
         if (interactionPromptText == null) return;
@@ -252,31 +377,41 @@ public class UIManager : MonoBehaviour
         if (feedbackTimer > 0f)
         {
             feedbackTimer -= Time.deltaTime;
-            interactionPromptText.gameObject.SetActive(true);
-            interactionPromptText.text = feedbackMessage;
-            interactionPromptText.color = feedbackColor;
+            SetPromptVisible(true);
+            SetPromptContent(feedbackMessage, feedbackColor);
             return;
         }
 
         if (activePromptSource != null && !string.IsNullOrEmpty(currentStationPrompt))
         {
-            interactionPromptText.gameObject.SetActive(true);
-            interactionPromptText.text = currentStationPrompt;
-            interactionPromptText.color = new Color(1f, 0.95f, 0.6f);
+            SetPromptVisible(true);
+            SetPromptContent(currentStationPrompt, NeonUI.Yellow);
         }
         else
         {
-            interactionPromptText.gameObject.SetActive(false);
+            SetPromptVisible(false);
         }
     }
 
+    private void SetPromptContent(string message, Color color)
+    {
+        if (interactionPromptText.text != message)
+        {
+            interactionPromptText.text = message;
+        }
+        interactionPromptText.color = Color.Lerp(color, Color.white, 0.15f);
+        if (interactionOutline != null)
+        {
+            interactionOutline.color = NeonUI.WithAlpha(color, 0.85f);
+        }
+    }
+
+    // =========================================================================
+    // AUTO-CREATED ELEMENTS
+    // =========================================================================
+
     private Transform GetHUDRootTransform()
     {
-        if (safeAreaRect != null)
-        {
-            return safeAreaRect;
-        }
-
         if (scoreText != null && scoreText.transform.parent != null)
         {
             return scoreText.transform.parent;
@@ -286,485 +421,62 @@ public class UIManager : MonoBehaviour
         return canvas != null ? canvas.transform : transform.parent;
     }
 
-    private void ConfigureResponsiveHUDLayout()
-    {
-        hudCanvas = (scoreText != null ? scoreText.GetComponentInParent<Canvas>() : null) ?? GetComponentInParent<Canvas>();
-        if (hudCanvas != null)
-        {
-            hudCanvasRect = hudCanvas.GetComponent<RectTransform>();
-            CanvasScaler scaler = hudCanvas.GetComponent<CanvasScaler>();
-            if (scaler != null)
-            {
-                scaler.uiScaleMode = CanvasScaler.ScaleMode.ScaleWithScreenSize;
-                scaler.referenceResolution = new Vector2(1920f, 1080f);
-                scaler.screenMatchMode = CanvasScaler.ScreenMatchMode.MatchWidthOrHeight;
-                scaler.matchWidthOrHeight = 0.5f;
-            }
-
-            EnsureSafeAreaContainer();
-        }
-
-        Transform hudRoot = GetHUDRootTransform();
-
-        // 1. Enlarge and style Health Bar + numeric HP readout (Top-Left, clear of playfield)
-        if (healthSlider != null)
-        {
-            // Display-only bar: disable interaction without the grey "disabled" color tint
-            healthSlider.transition = Selectable.Transition.None;
-            healthSlider.interactable = false;
-            RectTransform sliderRt = healthSlider.GetComponent<RectTransform>();
-            if (sliderRt != null)
-            {
-                sliderRt.anchorMin = new Vector2(0f, 1f);
-                sliderRt.anchorMax = new Vector2(0f, 1f);
-                sliderRt.pivot = new Vector2(0f, 1f);
-                sliderRt.anchoredPosition = new Vector2(36f, -26f);
-                sliderRt.sizeDelta = new Vector2(370f, 38f);
-            }
-
-            if (healthSlider.handleRect != null)
-            {
-                healthSlider.handleRect.gameObject.SetActive(false);
-            }
-
-            Transform bg = healthSlider.transform.Find("Background");
-            if (bg != null)
-            {
-                RectTransform bgRt = bg.GetComponent<RectTransform>();
-                if (bgRt != null)
-                {
-                    bgRt.anchorMin = Vector2.zero;
-                    bgRt.anchorMax = Vector2.one;
-                    bgRt.offsetMin = Vector2.zero;
-                    bgRt.offsetMax = Vector2.zero;
-                }
-                Image bgImg = bg.GetComponent<Image>();
-                if (bgImg != null) bgImg.color = new Color(0.05f, 0.08f, 0.14f, 0.88f);
-            }
-
-            if (healthSlider.fillRect != null)
-            {
-                RectTransform fillArea = healthSlider.fillRect.parent as RectTransform;
-                if (fillArea != null)
-                {
-                    fillArea.anchorMin = Vector2.zero;
-                    fillArea.anchorMax = Vector2.one;
-                    fillArea.offsetMin = new Vector2(4f, 4f);
-                    fillArea.offsetMax = new Vector2(-4f, -4f);
-                }
-                healthSlider.fillRect.offsetMin = Vector2.zero;
-                healthSlider.fillRect.offsetMax = Vector2.zero;
-                healthFillImage = healthSlider.fillRect.GetComponent<Image>();
-            }
-
-            if (healthValueText == null)
-            {
-                GameObject hpTxtObj = new GameObject("HealthValueText");
-                hpTxtObj.layer = healthSlider.gameObject.layer;
-                hpTxtObj.transform.SetParent(healthSlider.transform, false);
-
-                RectTransform hpRt = hpTxtObj.AddComponent<RectTransform>();
-                hpRt.anchorMin = Vector2.zero;
-                hpRt.anchorMax = Vector2.one;
-                hpRt.offsetMin = new Vector2(12f, 0f);
-                hpRt.offsetMax = new Vector2(-12f, 0f);
-
-                healthValueText = hpTxtObj.AddComponent<TextMeshProUGUI>();
-                if (scoreText != null && scoreText.font != null)
-                {
-                    healthValueText.font = scoreText.font;
-                }
-                healthValueText.fontSize = 24f;
-                healthValueText.fontStyle = FontStyles.Bold;
-                healthValueText.alignment = TextAlignmentOptions.Center;
-                healthValueText.color = Color.white;
-                healthValueText.raycastTarget = false;
-                EnsureReadableOutline(healthValueText);
-            }
-
-            // Stack PerksHUD cleanly right beneath the enlarged HealthSlider so they never overlap
-            if (hudRoot != null)
-            {
-                Transform perksHud = hudRoot.Find("PerksHUD");
-                if (perksHud != null)
-                {
-                    RectTransform perksRt = perksHud.GetComponent<RectTransform>();
-                    if (perksRt != null)
-                    {
-                        perksRt.anchorMin = new Vector2(0f, 1f);
-                        perksRt.anchorMax = new Vector2(0f, 1f);
-                        perksRt.pivot = new Vector2(0f, 1f);
-                        perksRt.anchoredPosition = new Vector2(36f, -74f);
-                        perksRt.localScale = Vector3.one * 1.2f;
-                    }
-                }
-            }
-        }
-
-        // 2. Enlarge and style Money / Score Text (Top-Right)
-        if (scoreText != null)
-        {
-            RectTransform scoreRt = scoreText.GetComponent<RectTransform>();
-            if (scoreRt != null)
-            {
-                scoreRt.anchorMin = new Vector2(1f, 1f);
-                scoreRt.anchorMax = new Vector2(1f, 1f);
-                scoreRt.pivot = new Vector2(1f, 1f);
-                scoreRt.anchoredPosition = new Vector2(-36f, -22f);
-                scoreRt.sizeDelta = new Vector2(460f, 58f);
-            }
-            scoreText.fontSize = 46f;
-            scoreText.fontStyle = FontStyles.Bold;
-            scoreText.alignment = TextAlignmentOptions.TopRight;
-            scoreText.overflowMode = TextOverflowModes.Overflow;
-            scoreText.color = new Color(0.36f, 0.96f, 0.56f);
-            scoreText.raycastTarget = false;
-            EnsureReadableOutline(scoreText);
-        }
-
-        // 3. Enlarge and style Round & Announcement Texts (Top-Center)
-        if (roundText != null)
-        {
-            RectTransform roundRt = roundText.GetComponent<RectTransform>();
-            if (roundRt != null)
-            {
-                roundRt.anchorMin = new Vector2(0.5f, 1f);
-                roundRt.anchorMax = new Vector2(0.5f, 1f);
-                roundRt.pivot = new Vector2(0.5f, 1f);
-                roundRt.anchoredPosition = new Vector2(0f, -20f);
-                roundRt.sizeDelta = new Vector2(440f, 56f);
-            }
-            roundText.fontSize = 42f;
-            roundText.fontStyle = FontStyles.Bold;
-            roundText.alignment = TextAlignmentOptions.Top;
-            roundText.overflowMode = TextOverflowModes.Overflow;
-            roundText.color = new Color(0.93f, 0.96f, 1f);
-            roundText.raycastTarget = false;
-            EnsureReadableOutline(roundText);
-        }
-
-        if (announcementText != null)
-        {
-            RectTransform annRt = announcementText.GetComponent<RectTransform>();
-            if (annRt != null)
-            {
-                annRt.anchorMin = new Vector2(0.5f, 1f);
-                annRt.anchorMax = new Vector2(0.5f, 1f);
-                annRt.pivot = new Vector2(0.5f, 1f);
-                annRt.anchoredPosition = new Vector2(0f, -72f);
-                annRt.sizeDelta = new Vector2(780f, 56f);
-            }
-            announcementText.fontSize = 32f;
-            announcementText.fontStyle = FontStyles.Bold;
-            announcementText.alignment = TextAlignmentOptions.Top;
-            announcementText.overflowMode = TextOverflowModes.Overflow;
-            announcementText.raycastTarget = false;
-            EnsureReadableOutline(announcementText);
-        }
-
-        // 4. Slightly enlarge Dash Cooldown icon while keeping it tucked on left margin
-        if (dashCooldownImage != null)
-        {
-            Transform dashRoot = dashCooldownImage.transform.parent != null && dashCooldownImage.transform.parent.name == "DashIcon"
-                ? dashCooldownImage.transform.parent
-                : dashCooldownImage.transform;
-            RectTransform dashRt = dashRoot.GetComponent<RectTransform>();
-            if (dashRt != null)
-            {
-                dashRt.sizeDelta = new Vector2(66f, 66f);
-            }
-        }
-    }
-
-    private void EnsureReadableOutline(TextMeshProUGUI tmp)
-    {
-        if (tmp == null) return;
-
-        if (sharedOutlineFontMaterial == null)
-        {
-            Material baseMat = tmp.fontSharedMaterial;
-            if (baseMat == null && scoreText != null)
-            {
-                baseMat = scoreText.fontSharedMaterial;
-            }
-            if (baseMat == null) return;
-
-            sharedOutlineFontMaterial = new Material(baseMat);
-            sharedOutlineFontMaterial.EnableKeyword("OUTLINE_ON");
-            sharedOutlineFontMaterial.SetFloat(ShaderUtilities.ID_OutlineWidth, 0.20f);
-            sharedOutlineFontMaterial.SetColor(ShaderUtilities.ID_OutlineColor, new Color32(8, 12, 22, 235));
-        }
-
-        if (tmp.font != null && scoreText != null && tmp.font == scoreText.font)
-        {
-            tmp.fontSharedMaterial = sharedOutlineFontMaterial;
-        }
-    }
-
     private void EnsureAmmoTextExists()
     {
-        if (ammoText == null)
+        if (ammoText != null) return;
+
+        Transform parentTransform = GetHUDRootTransform();
+        if (parentTransform == null) return;
+
+        GameObject ammoObj = new GameObject("AmmoText");
+        ammoObj.layer = parentTransform.gameObject.layer;
+        ammoObj.transform.SetParent(parentTransform, false);
+
+        RectTransform rt = ammoObj.AddComponent<RectTransform>();
+        rt.anchorMin = new Vector2(1f, 1f);
+        rt.anchorMax = new Vector2(1f, 1f);
+        rt.pivot = new Vector2(1f, 1f);
+        rt.anchoredPosition = new Vector2(-15f, -75f);
+        rt.sizeDelta = new Vector2(340f, 75f);
+
+        ammoText = ammoObj.AddComponent<TextMeshProUGUI>();
+        if (scoreText != null && scoreText.font != null)
         {
-            Transform parentTransform = GetHUDRootTransform();
-            if (parentTransform == null) return;
-
-            GameObject ammoObj = new GameObject("AmmoText");
-            ammoObj.layer = parentTransform.gameObject.layer;
-            ammoObj.transform.SetParent(parentTransform, false);
-
-            ammoObj.AddComponent<RectTransform>();
-            ammoText = ammoObj.AddComponent<TextMeshProUGUI>();
-            if (scoreText != null && scoreText.font != null)
-            {
-                ammoText.font = scoreText.font;
-            }
+            ammoText.font = scoreText.font;
         }
-
-        RectTransform rt = ammoText.GetComponent<RectTransform>();
-        if (rt != null)
-        {
-            rt.anchorMin = new Vector2(1f, 1f);
-            rt.anchorMax = new Vector2(1f, 1f);
-            rt.pivot = new Vector2(1f, 1f);
-            rt.anchoredPosition = new Vector2(-36f, -82f);
-            rt.sizeDelta = new Vector2(460f, 92f);
-        }
-
-        ammoText.fontSize = 32f;
-        ammoText.fontStyle = FontStyles.Bold;
+        ammoText.fontSize = 26f;
         ammoText.alignment = TextAlignmentOptions.TopRight;
-        ammoText.overflowMode = TextOverflowModes.Overflow;
         ammoText.raycastTarget = false;
         ammoText.color = Color.white;
-        EnsureReadableOutline(ammoText);
     }
 
     private void EnsureInteractionPromptExists()
     {
-        if (interactionPromptText == null)
+        if (interactionPromptText != null) return;
+
+        Transform parentTransform = GetHUDRootTransform();
+        if (parentTransform == null) return;
+
+        GameObject promptObj = new GameObject("InteractionPromptText");
+        promptObj.layer = parentTransform.gameObject.layer;
+        promptObj.transform.SetParent(parentTransform, false);
+
+        RectTransform rt = promptObj.AddComponent<RectTransform>();
+        rt.anchorMin = new Vector2(0.5f, 0f);
+        rt.anchorMax = new Vector2(0.5f, 0f);
+        rt.pivot = new Vector2(0.5f, 0f);
+        rt.anchoredPosition = new Vector2(0f, 75f);
+        rt.sizeDelta = new Vector2(780f, 80f);
+
+        interactionPromptText = promptObj.AddComponent<TextMeshProUGUI>();
+        if (scoreText != null && scoreText.font != null)
         {
-            Transform parentTransform = GetHUDRootTransform();
-            if (parentTransform == null) return;
-
-            GameObject promptObj = new GameObject("InteractionPromptText");
-            promptObj.layer = parentTransform.gameObject.layer;
-            promptObj.transform.SetParent(parentTransform, false);
-
-            promptObj.AddComponent<RectTransform>();
-            interactionPromptText = promptObj.AddComponent<TextMeshProUGUI>();
-            if (scoreText != null && scoreText.font != null)
-            {
-                interactionPromptText.font = scoreText.font;
-            }
+            interactionPromptText.font = scoreText.font;
         }
-
-        RectTransform rt = interactionPromptText.GetComponent<RectTransform>();
-        if (rt != null)
-        {
-            rt.anchorMin = new Vector2(0.5f, 0f);
-            rt.anchorMax = new Vector2(0.5f, 0f);
-            rt.pivot = new Vector2(0.5f, 0f);
-            rt.anchoredPosition = new Vector2(0f, 64f);
-            rt.sizeDelta = new Vector2(920f, 84f);
-        }
-
-        interactionPromptText.fontSize = 34f;
-        interactionPromptText.fontStyle = FontStyles.Bold;
+        interactionPromptText.fontSize = 28f;
         interactionPromptText.alignment = TextAlignmentOptions.Bottom;
-        interactionPromptText.overflowMode = TextOverflowModes.Overflow;
         interactionPromptText.raycastTarget = false;
         interactionPromptText.color = new Color(1f, 0.95f, 0.6f);
-        EnsureReadableOutline(interactionPromptText);
-    }
-
-    private void EnsureSafeAreaContainer()
-    {
-        if (hudCanvas == null || safeAreaRect != null) return;
-
-        Transform existing = hudCanvas.transform.Find("SafeAreaContainer");
-        if (existing != null)
-        {
-            safeAreaRect = existing.GetComponent<RectTransform>();
-        }
-        else
-        {
-            GameObject safeObj = new GameObject("SafeAreaContainer");
-            safeObj.layer = hudCanvas.gameObject.layer;
-            safeObj.transform.SetParent(hudCanvas.transform, false);
-            safeAreaRect = safeObj.AddComponent<RectTransform>();
-            safeAreaRect.anchorMin = Vector2.zero;
-            safeAreaRect.anchorMax = Vector2.one;
-            safeAreaRect.offsetMin = Vector2.zero;
-            safeAreaRect.offsetMax = Vector2.zero;
-
-            // Move existing HUD elements inside SafeAreaContainer (keep UIManager itself on Canvas root)
-            int childCount = hudCanvas.transform.childCount;
-            Transform[] children = new Transform[childCount];
-            for (int i = 0; i < childCount; i++)
-            {
-                children[i] = hudCanvas.transform.GetChild(i);
-            }
-
-            for (int i = 0; i < children.Length; i++)
-            {
-                Transform child = children[i];
-                if (child == safeAreaRect || child == transform) continue;
-                child.SetParent(safeAreaRect, false);
-            }
-        }
-
-        RefreshSafeAreaIfNeeded();
-    }
-
-    private void RefreshSafeAreaIfNeeded()
-    {
-        if (safeAreaRect == null || Screen.width <= 0 || Screen.height <= 0) return;
-
-        Rect safe = Screen.safeArea;
-        if (safe == lastSafeArea && Screen.width == lastScreenWidth && Screen.height == lastScreenHeight)
-        {
-            return;
-        }
-
-        lastSafeArea = safe;
-        lastScreenWidth = Screen.width;
-        lastScreenHeight = Screen.height;
-
-        Vector2 anchorMin = safe.position;
-        Vector2 anchorMax = safe.position + safe.size;
-        anchorMin.x /= Screen.width;
-        anchorMin.y /= Screen.height;
-        anchorMax.x /= Screen.width;
-        anchorMax.y /= Screen.height;
-
-        safeAreaRect.anchorMin = anchorMin;
-        safeAreaRect.anchorMax = anchorMax;
-        safeAreaRect.offsetMin = Vector2.zero;
-        safeAreaRect.offsetMax = Vector2.zero;
-    }
-
-    private void EnsureOverheadReloadIndicatorExists()
-    {
-        if (overheadReloadRoot != null || hudCanvas == null) return;
-
-        Sprite ring = GetOrCreateRingSprite();
-
-        GameObject rootObj = new GameObject("OverheadReloadIndicator");
-        rootObj.layer = hudCanvas.gameObject.layer;
-        rootObj.transform.SetParent(hudCanvas.transform, false);
-
-        overheadReloadRoot = rootObj.AddComponent<RectTransform>();
-        overheadReloadRoot.anchorMin = new Vector2(0.5f, 0.5f);
-        overheadReloadRoot.anchorMax = new Vector2(0.5f, 0.5f);
-        overheadReloadRoot.pivot = new Vector2(0.5f, 0.5f);
-        overheadReloadRoot.sizeDelta = new Vector2(54f, 54f);
-
-        Image bgImg = rootObj.AddComponent<Image>();
-        bgImg.sprite = ring;
-        bgImg.color = new Color(0.04f, 0.07f, 0.13f, 0.82f);
-        bgImg.raycastTarget = false;
-
-        GameObject fillObj = new GameObject("Fill");
-        fillObj.layer = hudCanvas.gameObject.layer;
-        fillObj.transform.SetParent(rootObj.transform, false);
-
-        RectTransform fillRt = fillObj.AddComponent<RectTransform>();
-        fillRt.anchorMin = Vector2.zero;
-        fillRt.anchorMax = Vector2.one;
-        fillRt.offsetMin = Vector2.zero;
-        fillRt.offsetMax = Vector2.zero;
-
-        overheadReloadFill = fillObj.AddComponent<Image>();
-        overheadReloadFill.sprite = ring;
-        overheadReloadFill.type = Image.Type.Filled;
-        overheadReloadFill.fillMethod = Image.FillMethod.Radial360;
-        overheadReloadFill.fillOrigin = (int)Image.Origin360.Top;
-        overheadReloadFill.fillClockwise = true;
-        overheadReloadFill.fillAmount = 0f;
-        overheadReloadFill.color = new Color(1f, 0.82f, 0.25f);
-        overheadReloadFill.raycastTarget = false;
-
-        rootObj.SetActive(false);
-    }
-
-    private void UpdateOverheadReloadIndicator()
-    {
-        if (overheadReloadRoot == null || overheadReloadFill == null || hudCanvasRect == null) return;
-
-        if (weaponManager == null || !weaponManager.IsReloading)
-        {
-            if (overheadReloadRoot.gameObject.activeSelf)
-            {
-                overheadReloadRoot.gameObject.SetActive(false);
-            }
-            return;
-        }
-
-        Camera cam = Camera.main;
-        if (cam == null) return;
-
-        Vector3 worldHeadPos = weaponManager.transform.position + Vector3.up * 2.35f;
-        Vector3 screenPos = cam.WorldToScreenPoint(worldHeadPos);
-        if (screenPos.z <= 0f)
-        {
-            if (overheadReloadRoot.gameObject.activeSelf)
-            {
-                overheadReloadRoot.gameObject.SetActive(false);
-            }
-            return;
-        }
-
-        Camera uiCam = hudCanvas.renderMode == RenderMode.ScreenSpaceOverlay ? null : cam;
-        if (RectTransformUtility.ScreenPointToLocalPointInRectangle(hudCanvasRect, screenPos, uiCam, out Vector2 localPt))
-        {
-            overheadReloadRoot.anchoredPosition = localPt;
-        }
-
-        float pct = weaponManager.ReloadProgress;
-        overheadReloadFill.fillAmount = pct;
-        overheadReloadFill.color = Color.Lerp(new Color(1f, 0.80f, 0.22f), new Color(0.30f, 0.96f, 0.52f), pct);
-
-        if (!overheadReloadRoot.gameObject.activeSelf)
-        {
-            overheadReloadRoot.gameObject.SetActive(true);
-        }
-    }
-
-    private static Sprite GetOrCreateRingSprite()
-    {
-        if (s_ringSprite != null) return s_ringSprite;
-
-        const int size = 64;
-        Texture2D tex = new Texture2D(size, size, TextureFormat.RGBA32, false);
-        tex.wrapMode = TextureWrapMode.Clamp;
-        tex.filterMode = FilterMode.Bilinear;
-
-        float center = (size - 1) * 0.5f;
-        float maxRadius = size * 0.5f;
-        Color[] pixels = new Color[size * size];
-
-        for (int y = 0; y < size; y++)
-        {
-            for (int x = 0; x < size; x++)
-            {
-                float dx = x - center;
-                float dy = y - center;
-                float normDist = Mathf.Sqrt(dx * dx + dy * dy) / maxRadius;
-
-                // Smooth anti-aliased hollow ring between normalized radius 0.62 and 0.95
-                float innerAlpha = Mathf.SmoothStep(0.58f, 0.65f, normDist);
-                float outerAlpha = 1f - Mathf.SmoothStep(0.91f, 0.98f, normDist);
-                float alpha = Mathf.Clamp01(innerAlpha * outerAlpha);
-
-                pixels[y * size + x] = new Color(1f, 1f, 1f, alpha);
-            }
-        }
-
-        tex.SetPixels(pixels);
-        tex.Apply();
-
-        s_ringSprite = Sprite.Create(tex, new Rect(0f, 0f, size, size), new Vector2(0.5f, 0.5f), 100f);
-        return s_ringSprite;
     }
 
     private void EnsureMobileActionButtons()
@@ -795,7 +507,7 @@ public class UIManager : MonoBehaviour
                 RectTransform switchRt = switchWeaponButton.GetComponent<RectTransform>();
                 if (rt != null && switchRt != null)
                 {
-                    rt.anchoredPosition = switchRt.anchoredPosition + new Vector2(0f, 60f);
+                    rt.anchoredPosition = switchRt.anchoredPosition + new Vector2(0f, 80f);
                 }
 
                 TextMeshProUGUI label = grenadeObj.GetComponentInChildren<TextMeshProUGUI>();
@@ -813,59 +525,24 @@ public class UIManager : MonoBehaviour
             }
             else
             {
-                grenadeButton = CreateFallbackActionButton("ThrowGrenadeButton", "Granada", new Vector2(-110f, 220f), playerCombat.TryThrowGrenade);
+                grenadeButton = CreateFallbackActionButton("ThrowGrenadeButton", "Granada", new Vector2(-130f, 300f), playerCombat.TryThrowGrenade);
             }
         }
 
         // Fallback creation if Reload / Switch buttons were removed from the scene
         if (switchWeaponButton == null && weaponManager != null)
         {
-            switchWeaponButton = CreateFallbackActionButton("SwitchWeaponButton", "Cambiar arma", new Vector2(-110f, 160f), weaponManager.SwitchWeapon);
+            switchWeaponButton = CreateFallbackActionButton("SwitchWeaponButton", "Cambiar arma", new Vector2(-130f, 220f), weaponManager.SwitchWeapon);
         }
 
         if (reloadButton == null && weaponManager != null)
         {
-            reloadButton = CreateFallbackActionButton("ReloadButton", "Recargar", new Vector2(-110f, 100f), weaponManager.TryReload);
+            reloadButton = CreateFallbackActionButton("ReloadButton", "Recargar", new Vector2(-130f, 140f), weaponManager.TryReload);
         }
 
         if (grenadeButton != null)
         {
             grenadeButton.gameObject.SetActive(false);
-        }
-
-        // Only restyle (size/contrast); keep each button's existing label text
-        StyleMobileActionButton(reloadButton, null);
-        StyleMobileActionButton(switchWeaponButton, null);
-        StyleMobileActionButton(grenadeButton, null);
-    }
-
-    private void StyleMobileActionButton(Button btn, string defaultLabel)
-    {
-        if (btn == null) return;
-
-        RectTransform rt = btn.GetComponent<RectTransform>();
-        if (rt != null)
-        {
-            rt.sizeDelta = new Vector2(Mathf.Max(rt.sizeDelta.x, 185f), Mathf.Max(rt.sizeDelta.y, 44f));
-        }
-
-        Image bg = btn.GetComponent<Image>();
-        if (bg != null)
-        {
-            bg.color = new Color(0.08f, 0.13f, 0.22f, 0.86f);
-        }
-
-        TextMeshProUGUI label = btn.GetComponentInChildren<TextMeshProUGUI>();
-        if (label != null)
-        {
-            if (!string.IsNullOrEmpty(defaultLabel))
-            {
-                label.text = defaultLabel;
-            }
-            label.fontSize = Mathf.Max(label.fontSize, 22f);
-            label.fontStyle = FontStyles.Bold;
-            label.color = new Color(0.92f, 0.96f, 1f);
-            EnsureReadableOutline(label);
         }
     }
 
@@ -941,11 +618,12 @@ public class UIManager : MonoBehaviour
     {
         if (ammoText == null || weaponManager == null) return;
 
+        string dim = NeonUI.Html(NeonUI.TextDim);
         WeaponData weapon = weaponManager.CurrentWeapon;
+
         if (weapon == null)
         {
-            ammoText.text = "PUÑOS";
-            ammoText.color = Color.white;
+            SetWeaponHUD("PUÑOS", "∞", NeonUI.TextMain, NeonUI.Cyan, 1f);
             return;
         }
 
@@ -953,32 +631,28 @@ public class UIManager : MonoBehaviour
 
         if (weapon.isMelee)
         {
-            ammoText.text = $"{nameUpper}\nCUERPO A CUERPO";
-            ammoText.color = Color.white;
+            SetWeaponHUD(nameUpper, $"<size=50%>CUERPO A CUERPO</size>", NeonUI.TextMain, NeonUI.Cyan, 1f);
             return;
         }
 
         int clip = weaponManager.CurrentClipAmmo;
+        int mag = Mathf.Max(1, weapon.magazineSize);
+        float clipPct = Mathf.Clamp01((float)clip / mag);
 
         if (weaponManager.IsReloading)
         {
-            ammoText.text = $"{nameUpper}\nRECARGANDO...";
-            ammoText.color = new Color(1f, 0.85f, 0.2f);
+            float blink = 0.5f + 0.5f * Mathf.Sin(Time.unscaledTime * 10f);
+            SetWeaponHUD(nameUpper, "<size=52%>RECARGANDO...</size>", Color.Lerp(NeonUI.Yellow, Color.white, blink * 0.4f), NeonUI.Yellow, clipPct);
             return;
         }
 
+        Color clipColor = clip <= 0 ? NeonUI.Red : (clipPct <= 0.25f ? NeonUI.Orange : NeonUI.TextMain);
+        Color accent = clip <= 0 ? NeonUI.Red : (clipPct <= 0.25f ? NeonUI.Orange : NeonUI.Cyan);
+
         if (weaponManager.HasInfiniteReserve)
         {
-            if (clip <= 0)
-            {
-                ammoText.text = $"{nameUpper}\n0 / {weapon.magazineSize} (¡RECARGA!)";
-                ammoText.color = new Color(1f, 0.55f, 0.15f);
-            }
-            else
-            {
-                ammoText.text = $"{nameUpper}\n{clip} / {weapon.magazineSize}";
-                ammoText.color = Color.white;
-            }
+            string hint = clip <= 0 ? $"\n<size=36%><color={NeonUI.Html(NeonUI.Orange)}>¡RECARGA!</color></size>" : "";
+            SetWeaponHUD(nameUpper, $"{clip}<size=50%><color={dim}> / {weapon.magazineSize}</color></size>{hint}", clipColor, accent, clipPct);
             return;
         }
 
@@ -986,37 +660,65 @@ public class UIManager : MonoBehaviour
 
         if (clip <= 0 && reserve <= 0)
         {
-            ammoText.text = $"{nameUpper}\n0 / 0 (SIN BALAS)";
-            ammoText.color = new Color(1f, 0.3f, 0.3f);
+            SetWeaponHUD(nameUpper, $"0<size=50%><color={dim}> / 0</color></size>\n<size=36%><color={NeonUI.Html(NeonUI.Red)}>SIN BALAS</color></size>", NeonUI.Red, NeonUI.Red, 0f);
         }
-        else if (clip <= 0 && reserve > 0)
+        else if (clip <= 0)
         {
-            ammoText.text = $"{nameUpper}\n0 / {reserve} (¡RECARGA!)";
-            ammoText.color = new Color(1f, 0.55f, 0.15f);
+            SetWeaponHUD(nameUpper, $"0<size=50%><color={dim}> / {reserve}</color></size>\n<size=36%><color={NeonUI.Html(NeonUI.Orange)}>¡RECARGA!</color></size>", NeonUI.Red, NeonUI.Orange, 0f);
         }
         else if (reserve <= 0)
         {
-            ammoText.text = $"{nameUpper}\n{clip} / 0 (SIN RESERVA)";
-            ammoText.color = new Color(1f, 0.85f, 0.35f);
+            SetWeaponHUD(nameUpper, $"{clip}<size=50%><color={NeonUI.Html(NeonUI.Orange)}> / 0</color></size>", clipColor, NeonUI.Orange, clipPct);
         }
         else
         {
-            ammoText.text = $"{nameUpper}\n{clip} / {reserve}";
-            ammoText.color = Color.white;
+            SetWeaponHUD(nameUpper, $"{clip}<size=50%><color={dim}> / {reserve}</color></size>", clipColor, accent, clipPct);
+        }
+    }
+
+    private void SetWeaponHUD(string weaponName, string ammoLine, Color ammoColor, Color accent, float fillPct)
+    {
+        if (weaponNameText != null)
+        {
+            if (weaponNameText.text != weaponName) weaponNameText.text = weaponName;
+            if (ammoText.text != ammoLine) ammoText.text = ammoLine;
+            weaponNameText.color = accent;
+        }
+        else
+        {
+            // Unstyled fallback: keep everything in one text like before
+            string combined = weaponName + "\n" + ammoLine;
+            if (ammoText.text != combined) ammoText.text = combined;
+        }
+
+        ammoText.color = ammoColor;
+
+        if (ammoBarFill != null)
+        {
+            ammoBarFill.anchorMax = new Vector2(Mathf.Clamp01(fillPct), 1f);
+        }
+        if (ammoBarImage != null)
+        {
+            ammoBarImage.color = accent;
+        }
+        if (ammoOutline != null)
+        {
+            ammoOutline.color = NeonUI.WithAlpha(accent, 0.55f);
         }
     }
 
     private void UpdatePerkUI(GameObject icon, TextMeshProUGUI textComp, int level)
     {
         bool hasPerk = level > 0;
-        if (icon != null)
+        if (icon != null && icon.activeSelf != hasPerk)
         {
             icon.SetActive(hasPerk);
         }
         if (textComp != null)
         {
-            textComp.text = GetRomanNumeral(level);
-            textComp.gameObject.SetActive(hasPerk);
+            string roman = GetRomanNumeral(level);
+            if (textComp.text != roman) textComp.text = roman;
+            if (textComp.gameObject.activeSelf != hasPerk) textComp.gameObject.SetActive(hasPerk);
         }
     }
 
@@ -1026,5 +728,375 @@ public class UIManager : MonoBehaviour
         if (level == 2) return "II";
         if (level == 3) return "III";
         return "";
+    }
+
+    // =========================================================================
+    // NEON HUD STYLING (runs once at Start, restyles the scene's HUD objects)
+    // =========================================================================
+
+    private void ApplyNeonHUD()
+    {
+        Transform hudRoot = GetHUDRootTransform();
+
+        if (scaleHudWithScreen && hudRoot != null)
+        {
+            CanvasScaler scaler = hudRoot.GetComponentInParent<CanvasScaler>();
+            if (scaler != null)
+            {
+                scaler.uiScaleMode = CanvasScaler.ScaleMode.ScaleWithScreenSize;
+                scaler.referenceResolution = new Vector2(1920f, 1080f);
+                scaler.matchWidthOrHeight = 0.5f;
+            }
+        }
+
+        if (hudRoot != null)
+        {
+            damageVignette = NeonUI.VignetteLayer(hudRoot, Color.clear);
+            damageVignette.transform.SetAsFirstSibling();
+        }
+
+        StyleHealthBar(hudRoot);
+        StylePerks();
+        StyleRoundAndScore();
+        StyleAnnouncement(hudRoot);
+        StyleAmmoPanel(hudRoot);
+        StyleInteractionPrompt(hudRoot);
+        StyleDashIcon();
+        StyleMobileControls();
+    }
+
+    private void StyleHealthBar(Transform hudRoot)
+    {
+        if (healthSlider == null || hudRoot == null) return;
+
+        // Card that holds the label, the numbers and the bar
+        RectTransform panel = NeonUI.CreateRect("NeonHealthPanel", hudRoot);
+        NeonUI.Place(panel, new Vector2(0f, 1f), new Vector2(0f, 1f), new Vector2(28f, -24f), new Vector2(440f, 82f));
+        NeonUI.Layer(panel, "Body", NeonUI.RoundedFill, new Color(0.03f, 0.02f, 0.07f, 0.72f));
+        NeonUI.Layer(panel, "Outline", NeonUI.RoundedOutline, NeonUI.WithAlpha(NeonUI.Green, 0.25f));
+
+        TextMeshProUGUI label = NeonUI.Text(panel, "Label", "VIDA", 17f, NeonUI.TextDim, false, null, 0f, TextAlignmentOptions.Left);
+        label.characterSpacing = 14f;
+        NeonUI.Place(label.rectTransform, new Vector2(0f, 1f), new Vector2(0f, 1f), new Vector2(18f, -10f), new Vector2(200f, 26f));
+
+        healthValueText = NeonUI.Text(panel, "Value", "", 30f, NeonUI.Green, true, NeonUI.WithAlpha(NeonUI.Green, 0.45f), 0.35f, TextAlignmentOptions.Right);
+        NeonUI.Place(healthValueText.rectTransform, new Vector2(1f, 1f), new Vector2(1f, 1f), new Vector2(-16f, -4f), new Vector2(220f, 38f));
+
+        // Re-home the scene slider inside the card
+        RectTransform sliderRt = healthSlider.GetComponent<RectTransform>();
+        sliderRt.SetParent(panel, false);
+        NeonUI.Place(sliderRt, new Vector2(0f, 0f), new Vector2(0f, 0f), new Vector2(16f, 14f), new Vector2(408f, 22f));
+        healthSlider.interactable = false;
+        healthSlider.transition = Selectable.Transition.None;
+
+        if (healthSlider.handleRect != null)
+        {
+            healthSlider.handleRect.gameObject.SetActive(false);
+            healthSlider.handleRect = null;
+        }
+
+        Image bg = null;
+        Transform bgT = sliderRt.Find("Background");
+        if (bgT != null)
+        {
+            RectTransform bgRt = (RectTransform)bgT;
+            NeonUI.Stretch(bgRt);
+            bg = bgT.GetComponent<Image>();
+        }
+        if (bg != null)
+        {
+            bg.sprite = NeonUI.RoundedFill;
+            bg.type = Image.Type.Sliced;
+            bg.pixelsPerUnitMultiplier = 2f;
+            bg.color = new Color(1f, 1f, 1f, 0.07f);
+            bg.raycastTarget = false;
+        }
+
+        if (healthSlider.fillRect != null)
+        {
+            healthFillRect = healthSlider.fillRect;
+            RectTransform fillArea = healthFillRect.parent as RectTransform;
+            if (fillArea != null && fillArea != sliderRt)
+            {
+                NeonUI.Stretch(fillArea);
+
+                // Trail segment (behind the fill) that drains slowly after taking damage
+                GameObject trail = NeonUI.CreateUI("DamageTrail", fillArea);
+                healthTrailRect = trail.GetComponent<RectTransform>();
+                healthTrailRect.anchorMin = Vector2.zero;
+                healthTrailRect.anchorMax = Vector2.one;
+                healthTrailRect.offsetMin = Vector2.zero;
+                healthTrailRect.offsetMax = Vector2.zero;
+                Image trailImg = NeonUI.AddImage(trail, NeonUI.RoundedFill, new Color(1f, 1f, 1f, 0.55f));
+                trailImg.pixelsPerUnitMultiplier = 2f;
+                trail.transform.SetAsFirstSibling();
+            }
+
+            healthFillRect.sizeDelta = new Vector2(0f, healthFillRect.sizeDelta.y);
+            healthFill = healthFillRect.GetComponent<Image>();
+            if (healthFill != null)
+            {
+                healthFill.sprite = NeonUI.RoundedFill;
+                healthFill.type = Image.Type.Sliced;
+                healthFill.pixelsPerUnitMultiplier = 2f;
+                healthFill.raycastTarget = false;
+            }
+        }
+
+        // Segment ticks every 10%
+        RectTransform ticks = NeonUI.CreateRect("Ticks", sliderRt);
+        NeonUI.Stretch(ticks);
+        for (int i = 1; i < 10; i++)
+        {
+            GameObject tick = NeonUI.CreateUI("Tick" + i, ticks);
+            RectTransform trt = tick.GetComponent<RectTransform>();
+            trt.anchorMin = new Vector2(i / 10f, 0f);
+            trt.anchorMax = new Vector2(i / 10f, 1f);
+            trt.sizeDelta = new Vector2(2f, -6f);
+            Image ti = tick.AddComponent<Image>();
+            ti.color = new Color(0f, 0f, 0f, 0.4f);
+            ti.raycastTarget = false;
+        }
+
+        healthOutline = NeonUI.Layer(sliderRt, "Outline", NeonUI.RoundedOutline, NeonUI.WithAlpha(NeonUI.Green, 0.75f));
+        healthOutline.pixelsPerUnitMultiplier = 2f;
+    }
+
+    private void StylePerks()
+    {
+        Transform perksRoot = null;
+        GameObject[] icons = { greenIcon, blueIcon, yellowIcon, redIcon, purpleIcon };
+        TextMeshProUGUI[] levels = { greenLevelText, blueLevelText, yellowLevelText, redLevelText, purpleLevelText };
+        Color[] colors = { NeonUI.Green, NeonUI.Cyan, NeonUI.Yellow, NeonUI.Red, NeonUI.Violet };
+
+        for (int i = 0; i < icons.Length; i++)
+        {
+            GameObject icon = icons[i];
+            if (icon == null) continue;
+            if (perksRoot == null) perksRoot = icon.transform.parent;
+
+            RectTransform rt = icon.GetComponent<RectTransform>();
+            if (rt != null) rt.sizeDelta = new Vector2(56f, 56f);
+
+            Image frame = NeonUI.Layer(rt, "NeonFrame", NeonUI.RoundedOutline, colors[i], -3f);
+            frame.pixelsPerUnitMultiplier = 1.4f;
+
+            TextMeshProUGUI lvl = levels[i];
+            if (lvl != null)
+            {
+                // Small dark badge in the bottom-right corner holding the roman numeral
+                GameObject badge = NeonUI.CreateUI("LevelBadge", rt);
+                RectTransform brt = badge.GetComponent<RectTransform>();
+                NeonUI.Place(brt, new Vector2(1f, 0f), new Vector2(1f, 0f), new Vector2(8f, -8f), new Vector2(34f, 22f));
+                Image bImg = NeonUI.AddImage(badge, NeonUI.RoundedFill, new Color(0.03f, 0.02f, 0.07f, 0.92f));
+                bImg.pixelsPerUnitMultiplier = 2f;
+                Image bOut = NeonUI.Layer(brt, "Outline", NeonUI.RoundedOutline, colors[i]);
+                bOut.pixelsPerUnitMultiplier = 2f;
+
+                lvl.transform.SetParent(brt, false);
+                NeonUI.Stretch(lvl.rectTransform);
+                NeonUI.StyleText(lvl, true, NeonUI.WithAlpha(colors[i], 0.6f), 0.3f);
+                lvl.fontSize = 16f;
+                lvl.enableAutoSizing = false;
+                lvl.color = colors[i];
+                lvl.alignment = TextAlignmentOptions.Center;
+                lvl.raycastTarget = false;
+            }
+        }
+
+        if (perksRoot != null)
+        {
+            RectTransform prt = perksRoot as RectTransform;
+            if (prt != null)
+            {
+                NeonUI.Place(prt, new Vector2(0f, 1f), new Vector2(0f, 1f), new Vector2(34f, -124f), new Vector2(420f, 64f));
+            }
+
+            HorizontalLayoutGroup layout = perksRoot.GetComponent<HorizontalLayoutGroup>();
+            if (layout != null)
+            {
+                layout.spacing = 16f;
+                layout.childAlignment = TextAnchor.MiddleLeft;
+                layout.childControlWidth = false;
+                layout.childControlHeight = false;
+                layout.childForceExpandWidth = false;
+                layout.childForceExpandHeight = false;
+            }
+        }
+    }
+
+    private void StyleRoundAndScore()
+    {
+        if (roundText != null)
+        {
+            NeonUI.StyleText(roundText, true, NeonUI.WithAlpha(NeonUI.Magenta, 0.85f), 0.55f);
+            NeonUI.Place(roundText.rectTransform, new Vector2(0.5f, 1f), new Vector2(0.5f, 1f), new Vector2(0f, -10f), new Vector2(360f, 120f));
+            roundText.enableAutoSizing = false;
+            roundText.fontSize = 72f;
+            roundText.lineSpacing = -30f;
+            roundText.color = NeonUI.TextMain;
+            roundText.alignment = TextAlignmentOptions.Top;
+            roundText.raycastTarget = false;
+        }
+
+        if (scoreText != null)
+        {
+            NeonUI.StyleText(scoreText, true, NeonUI.WithAlpha(NeonUI.Green, 0.8f), 0.5f);
+            NeonUI.Place(scoreText.rectTransform, new Vector2(1f, 1f), new Vector2(1f, 1f), new Vector2(-112f, -18f), new Vector2(420f, 72f));
+            scoreText.enableAutoSizing = false;
+            scoreText.fontSize = 54f;
+            scoreText.color = NeonUI.Green;
+            scoreText.alignment = TextAlignmentOptions.Right;
+            scoreText.raycastTarget = false;
+        }
+    }
+
+    private void StyleAnnouncement(Transform hudRoot)
+    {
+        if (announcementText == null || hudRoot == null) return;
+
+        announcementPill = CreatePill(hudRoot, "AnnouncementPill", new Vector2(0.5f, 1f), new Vector2(0.5f, 1f), new Vector2(0f, -134f), NeonUI.Cyan, out announcementOutline);
+        AttachToPill(announcementText, announcementPill.transform, 24f);
+        NeonUI.StyleText(announcementText, false, NeonUI.WithAlpha(NeonUI.Cyan, 0.5f), 0.3f);
+        announcementText.characterSpacing = 6f;
+    }
+
+    private void StyleInteractionPrompt(Transform hudRoot)
+    {
+        if (interactionPromptText == null || hudRoot == null) return;
+
+        interactionPill = CreatePill(hudRoot, "InteractionPill", new Vector2(0.5f, 0f), new Vector2(0.5f, 0f), new Vector2(0f, 150f), NeonUI.Yellow, out interactionOutline);
+        AttachToPill(interactionPromptText, interactionPill.transform, 26f);
+        NeonUI.StyleText(interactionPromptText, false);
+        interactionPromptText.characterSpacing = 2f;
+    }
+
+    /// <summary>Auto-sizing rounded pill (dark body + neon outline) that wraps a single text.</summary>
+    private GameObject CreatePill(Transform parent, string name, Vector2 anchor, Vector2 pivot, Vector2 pos, Color accent, out Image outline)
+    {
+        RectTransform rt = NeonUI.CreateRect(name, parent);
+        NeonUI.Place(rt, anchor, pivot, pos, new Vector2(300f, 52f));
+
+        HorizontalLayoutGroup layout = rt.gameObject.AddComponent<HorizontalLayoutGroup>();
+        layout.padding = new RectOffset(30, 30, 10, 12);
+        layout.childAlignment = TextAnchor.MiddleCenter;
+        layout.childControlWidth = true;
+        layout.childControlHeight = true;
+        layout.childForceExpandWidth = false;
+        layout.childForceExpandHeight = false;
+
+        ContentSizeFitter fitter = rt.gameObject.AddComponent<ContentSizeFitter>();
+        fitter.horizontalFit = ContentSizeFitter.FitMode.PreferredSize;
+        fitter.verticalFit = ContentSizeFitter.FitMode.PreferredSize;
+
+        Image body = NeonUI.Layer(rt, "Body", NeonUI.RoundedFill, new Color(0.03f, 0.02f, 0.07f, 0.82f));
+        body.gameObject.AddComponent<LayoutElement>().ignoreLayout = true;
+
+        outline = NeonUI.Layer(rt, "Outline", NeonUI.RoundedOutline, NeonUI.WithAlpha(accent, 0.8f));
+        outline.gameObject.AddComponent<LayoutElement>().ignoreLayout = true;
+
+        return rt.gameObject;
+    }
+
+    private void AttachToPill(TextMeshProUGUI text, Transform pill, float fontSize)
+    {
+        text.transform.SetParent(pill, false);
+        text.transform.SetAsLastSibling();
+        text.enableAutoSizing = false;
+        text.fontSize = fontSize;
+        text.alignment = TextAlignmentOptions.Center;
+        text.raycastTarget = false;
+        text.gameObject.SetActive(true);
+    }
+
+    private void StyleAmmoPanel(Transform hudRoot)
+    {
+        if (ammoText == null || hudRoot == null) return;
+
+        RectTransform panel = NeonUI.CreateRect("NeonAmmoPanel", hudRoot);
+        NeonUI.Place(panel, new Vector2(1f, 1f), new Vector2(1f, 1f), new Vector2(-28f, -104f), new Vector2(320f, 118f));
+        NeonUI.Layer(panel, "Body", NeonUI.RoundedFill, new Color(0.03f, 0.02f, 0.07f, 0.72f));
+        ammoOutline = NeonUI.Layer(panel, "Outline", NeonUI.RoundedOutline, NeonUI.WithAlpha(NeonUI.Cyan, 0.55f));
+
+        weaponNameText = NeonUI.Text(panel, "WeaponName", "", 17f, NeonUI.Cyan, false, null, 0f, TextAlignmentOptions.Right);
+        weaponNameText.characterSpacing = 10f;
+        NeonUI.Place(weaponNameText.rectTransform, new Vector2(1f, 1f), new Vector2(1f, 1f), new Vector2(-18f, -10f), new Vector2(290f, 24f));
+
+        ammoText.transform.SetParent(panel, false);
+        NeonUI.Place(ammoText.rectTransform, new Vector2(1f, 1f), new Vector2(1f, 1f), new Vector2(-18f, -34f), new Vector2(290f, 70f));
+        NeonUI.StyleText(ammoText, true);
+        ammoText.enableAutoSizing = false;
+        ammoText.fontSize = 48f;
+        ammoText.lineSpacing = -18f;
+        ammoText.alignment = TextAlignmentOptions.TopRight;
+        ammoText.raycastTarget = false;
+
+        // Magazine bar along the bottom edge
+        RectTransform barBg = NeonUI.CreateRect("MagBar", panel);
+        NeonUI.Place(barBg, new Vector2(0.5f, 0f), new Vector2(0.5f, 0f), new Vector2(0f, 10f), new Vector2(284f, 5f));
+        Image barBgImg = barBg.gameObject.AddComponent<Image>();
+        barBgImg.color = new Color(1f, 1f, 1f, 0.08f);
+        barBgImg.raycastTarget = false;
+
+        ammoBarFill = NeonUI.CreateRect("Fill", barBg);
+        ammoBarFill.anchorMin = Vector2.zero;
+        ammoBarFill.anchorMax = Vector2.one;
+        ammoBarFill.offsetMin = Vector2.zero;
+        ammoBarFill.offsetMax = Vector2.zero;
+        ammoBarImage = ammoBarFill.gameObject.AddComponent<Image>();
+        ammoBarImage.color = NeonUI.Cyan;
+        ammoBarImage.raycastTarget = false;
+    }
+
+    private void StyleDashIcon()
+    {
+        if (dashCooldownImage == null) return;
+
+        dashCooldownImage.color = new Color(0.02f, 0.01f, 0.06f, 0.72f);
+        dashCooldownImage.raycastTarget = false;
+
+        RectTransform icon = dashCooldownImage.transform.parent as RectTransform;
+        if (icon == null || icon.GetComponent<Image>() == null) icon = dashCooldownImage.rectTransform;
+
+        icon.sizeDelta = new Vector2(76f, 76f);
+        if (icon != dashCooldownImage.rectTransform)
+        {
+            NeonUI.Stretch(dashCooldownImage.rectTransform);
+        }
+
+        GameObject frameObj = NeonUI.CreateUI("NeonRing", icon);
+        NeonUI.Place(frameObj.GetComponent<RectTransform>(), new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f), Vector2.zero, new Vector2(92f, 92f));
+        dashFrame = NeonUI.AddImage(frameObj, NeonUI.RingSprite, NeonUI.Cyan, false);
+
+        dashLabel = NeonUI.Text(icon, "DashLabel", "DASH", 15f, NeonUI.Cyan, false, null, 0f);
+        dashLabel.characterSpacing = 14f;
+        NeonUI.Place(dashLabel.rectTransform, new Vector2(0.5f, 0f), new Vector2(0.5f, 1f), new Vector2(0f, -12f), new Vector2(120f, 22f));
+    }
+
+    private void StyleMobileControls()
+    {
+        Vector2 size = new Vector2(214f, 62f);
+
+        NeonUI.RestyleButton(reloadButton, NeonUI.Yellow, size, 21f);
+        NeonUI.RestyleButton(switchWeaponButton, NeonUI.Cyan, size, 21f);
+        NeonUI.RestyleButton(grenadeButton, NeonUI.Magenta, size, 21f);
+
+        // Tint the virtual joysticks to match the palette
+        Joystick[] sticks = FindObjectsOfType<Joystick>(true);
+        foreach (Joystick stick in sticks)
+        {
+            foreach (Image img in stick.GetComponentsInChildren<Image>(true))
+            {
+                string n = img.gameObject.name.ToLowerInvariant();
+                if (n.Contains("handle"))
+                {
+                    img.color = NeonUI.WithAlpha(NeonUI.Cyan, 0.9f);
+                }
+                else if (n.Contains("background"))
+                {
+                    img.color = NeonUI.WithAlpha(NeonUI.Cyan, 0.32f);
+                }
+            }
+        }
     }
 }

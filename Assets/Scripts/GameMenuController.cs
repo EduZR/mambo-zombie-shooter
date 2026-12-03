@@ -2,7 +2,6 @@ using System.Collections;
 using System.Collections.Generic;
 using UnityEngine;
 using UnityEngine.UI;
-using UnityEngine.EventSystems;
 using UnityEngine.InputSystem;
 using UnityEngine.SceneManagement;
 using TMPro;
@@ -32,17 +31,20 @@ public class GameMenuController : MonoBehaviour
     private float inputUnblockTime = 0f;
     private TMP_FontAsset sharedFont;
 
-    // Procedural sprites
-    private Sprite roundedCardSprite;
-    private Sprite roundedButtonSprite;
-    private Sprite softCircleSprite;
-
     // Root overlay references
     private Canvas menuCanvas;
     private CanvasGroup backdropGroup;
     private Image backdropImage;
-    private RectTransform emberContainer;
+    private Image vignetteImage;
+    private RectTransform particleContainer;
     private GameObject hudPauseBtnObj;
+
+    // Synthwave title backdrop (start menu only)
+    private RectTransform synthScene;
+    private RectTransform sunRect;
+    private Image sunGlow;
+    private RectTransform gridLineContainer;
+    private readonly List<Image> gridLines = new List<Image>();
 
     // Panels
     private RectTransform startPanel;
@@ -53,29 +55,41 @@ public class GameMenuController : MonoBehaviour
 
     private RectTransform pausePanel;
     private CanvasGroup pauseGroup;
-    private TextMeshProUGUI pauseStatsText;
+    private TextMeshProUGUI pauseRoundValue;
+    private TextMeshProUGUI pauseKillsValue;
+    private TextMeshProUGUI pausePointsValue;
 
     private RectTransform gameOverPanel;
     private CanvasGroup gameOverGroup;
     private RectTransform gameOverTitleRect;
-    private TextMeshProUGUI gameOverStatsText;
+    private RectTransform glitchCyanRect;
+    private RectTransform glitchMagentaRect;
+    private RectTransform glitchMainRect;
+    private TextMeshProUGUI gameOverSubtitle;
+    private TextMeshProUGUI goRoundValue;
+    private TextMeshProUGUI goKillsValue;
+    private TextMeshProUGUI goPointsValue;
     private GameObject newRecordBadge;
 
     private WaveManager waveManager;
     private Coroutine panelTransitionCoroutine;
     private Coroutine statsCountCoroutine;
 
-    // Floating background embers for atmosphere
-    private class EmberParticle
+    private float glitchBurstUntil;
+    private float nextGlitchBurst;
+
+    // Floating spores for atmosphere
+    private class Particle
     {
         public RectTransform rect;
         public Image img;
         public Vector2 velocity;
         public float baseAlpha;
         public float phase;
+        public Color tint;
     }
 
-    private readonly List<EmberParticle> embers = new List<EmberParticle>();
+    private readonly List<Particle> particles = new List<Particle>();
 
     public MenuState CurrentState => currentState;
 
@@ -133,8 +147,8 @@ public class GameMenuController : MonoBehaviour
                 sharedFont = ui.scoreText.font;
             }
         }
+        if (NeonUI.FallbackFont == null) NeonUI.FallbackFont = sharedFont;
 
-        GenerateProceduralSprites();
         BuildOverlayUI();
         BuildHUDPauseButton();
 
@@ -151,9 +165,18 @@ public class GameMenuController : MonoBehaviour
 
     void Update()
     {
-        // Keyboard pause toggle (ESC or P)
-        if (Keyboard.current != null &&
-            (Keyboard.current.escapeKey.wasPressedThisFrame || Keyboard.current.pKey.wasPressedThisFrame))
+        Keyboard kb = Keyboard.current;
+        Gamepad pad = Gamepad.current;
+
+        bool pausePressed =
+            (kb != null && (kb.escapeKey.wasPressedThisFrame || kb.pKey.wasPressedThisFrame)) ||
+            (pad != null && pad.startButton.wasPressedThisFrame);
+
+        bool confirmPressed =
+            (kb != null && (kb.enterKey.wasPressedThisFrame || kb.numpadEnterKey.wasPressedThisFrame)) ||
+            (pad != null && pad.buttonSouth.wasPressedThisFrame);
+
+        if (pausePressed)
         {
             if (currentState == MenuState.Playing)
             {
@@ -164,12 +187,20 @@ public class GameMenuController : MonoBehaviour
                 ResumeGame();
             }
         }
+        else if (confirmPressed)
+        {
+            // Quick keyboard / gamepad shortcut for the main action of each screen
+            if (currentState == MenuState.StartMenu) OnPlayButtonClicked();
+            else if (currentState == MenuState.Paused) ResumeGame();
+            else if (currentState == MenuState.GameOver) RestartMatch();
+        }
 
         // Animate menu visuals in unscaled time when overlay is visible
         if (currentState != MenuState.Playing)
         {
-            AnimateEmbers();
+            AnimateParticles();
             AnimateHeaders();
+            if (currentState == MenuState.StartMenu) AnimateSynthScene();
         }
     }
 
@@ -189,18 +220,25 @@ public class GameMenuController : MonoBehaviour
         int bestKills = PlayerPrefs.GetInt(BestKillsKey, 0);
         if (startRecordText != null)
         {
-            startRecordText.text = $"MEJOR RONDA: {bestRound}   |   RÉCORD BAJAS: {bestKills}";
+            startRecordText.text =
+                $"<color={NeonUI.Html(NeonUI.Yellow)}>HI-SCORE</color>     " +
+                $"RONDA <color={NeonUI.Html(NeonUI.Yellow)}>{bestRound}</color>   <color={NeonUI.Html(NeonUI.TextDim)}>·</color>   " +
+                $"<color={NeonUI.Html(NeonUI.Yellow)}>{bestKills}</color> BAJAS";
         }
 
         menuCanvas.gameObject.SetActive(true);
-        backdropImage.color = new Color(0.04f, 0.05f, 0.08f, 0.78f);
+        synthScene.gameObject.SetActive(true);
+        // Mostly transparent so the level and characters stay visible behind the title screen
+        backdropImage.color = NeonUI.WithAlpha(NeonUI.Bg, 0.25f);
+        vignetteImage.color = new Color(0f, 0f, 0f, 0.75f);
         backdropGroup.alpha = 1f;
+        SetParticlePalette(false);
 
         pausePanel.gameObject.SetActive(false);
         gameOverPanel.gameObject.SetActive(false);
 
         if (panelTransitionCoroutine != null) StopCoroutine(panelTransitionCoroutine);
-        panelTransitionCoroutine = StartCoroutine(AnimatePanelIn(startPanel, startGroup, 0.42f));
+        panelTransitionCoroutine = StartCoroutine(AnimatePanelIn(startPanel, startGroup, 0.55f));
     }
 
     private void EnterPlayingStateImmediate()
@@ -248,20 +286,22 @@ public class GameMenuController : MonoBehaviour
         int pts = ScoreManager.Instance != null ? ScoreManager.Instance.Points : 0;
         int kills = ScoreManager.Instance != null ? ScoreManager.Instance.Kills : 0;
 
-        if (pauseStatsText != null)
-        {
-            pauseStatsText.text = $"RONDA ACTUAL: <color=#FFD54F>{round}</color>     BAJAS: <color=#FF7043>{kills}</color>\nPUNTOS: <color=#69F0AE>${pts} PTS</color>";
-        }
+        if (pauseRoundValue != null) pauseRoundValue.text = round.ToString();
+        if (pauseKillsValue != null) pauseKillsValue.text = kills.ToString();
+        if (pausePointsValue != null) pausePointsValue.text = "$" + pts;
 
         menuCanvas.gameObject.SetActive(true);
-        backdropImage.color = new Color(0.03f, 0.04f, 0.07f, 0.72f);
+        synthScene.gameObject.SetActive(false);
+        backdropImage.color = new Color(0.02f, 0.015f, 0.06f, 0.8f);
+        vignetteImage.color = new Color(0f, 0f, 0f, 0.8f);
         backdropGroup.alpha = 1f;
+        SetParticlePalette(false);
 
         startPanel.gameObject.SetActive(false);
         gameOverPanel.gameObject.SetActive(false);
 
         if (panelTransitionCoroutine != null) StopCoroutine(panelTransitionCoroutine);
-        panelTransitionCoroutine = StartCoroutine(AnimatePanelIn(pausePanel, pauseGroup, 0.28f));
+        panelTransitionCoroutine = StartCoroutine(AnimatePanelIn(pausePanel, pauseGroup, 0.3f));
     }
 
     public void ResumeGame()
@@ -298,14 +338,24 @@ public class GameMenuController : MonoBehaviour
             newRecordBadge.SetActive(isNewRecord);
         }
 
+        if (gameOverSubtitle != null)
+        {
+            gameOverSubtitle.text = $"LA HORDA TE ALCANZÓ EN LA RONDA <color={NeonUI.Html(NeonUI.Yellow)}>{round}</color>";
+        }
+
         menuCanvas.gameObject.SetActive(true);
-        backdropImage.color = new Color(0.16f, 0.02f, 0.03f, 0.84f);
+        synthScene.gameObject.SetActive(false);
+        backdropImage.color = new Color(0.14f, 0.01f, 0.07f, 0.84f);
+        vignetteImage.color = new Color(0.25f, 0f, 0.04f, 0.9f);
+        SetParticlePalette(true);
 
         startPanel.gameObject.SetActive(false);
         pausePanel.gameObject.SetActive(false);
 
+        nextGlitchBurst = Time.unscaledTime + 0.35f;
+
         if (panelTransitionCoroutine != null) StopCoroutine(panelTransitionCoroutine);
-        panelTransitionCoroutine = StartCoroutine(AnimatePanelIn(gameOverPanel, gameOverGroup, 0.45f, true));
+        panelTransitionCoroutine = StartCoroutine(AnimatePanelIn(gameOverPanel, gameOverGroup, 0.5f, true));
 
         if (statsCountCoroutine != null) StopCoroutine(statsCountCoroutine);
         statsCountCoroutine = StartCoroutine(AnimateGameOverStats(round, kills, pts));
@@ -366,7 +416,7 @@ public class GameMenuController : MonoBehaviour
     {
         panel.gameObject.SetActive(true);
         group.alpha = 0f;
-        panel.localScale = Vector3.one * 0.84f;
+        panel.localScale = new Vector3(1.06f, 0.02f, 1f);
 
         float startBackdrop = dramaticBackdrop ? 0f : 0.4f;
         float elapsed = 0f;
@@ -376,14 +426,17 @@ public class GameMenuController : MonoBehaviour
             elapsed += Time.unscaledDeltaTime;
             float t = Mathf.Clamp01(elapsed / duration);
 
-            // EaseOutBack overshoot curve
+            // CRT "power on": the panel opens vertically from a bright line, with a little overshoot
             float c1 = 1.70158f;
             float c3 = c1 + 1f;
-            float scaleT = 1f + c3 * Mathf.Pow(t - 1f, 3f) + c1 * Mathf.Pow(t - 1f, 2f);
+            float backT = 1f + c3 * Mathf.Pow(t - 1f, 3f) + c1 * Mathf.Pow(t - 1f, 2f);
+            float openT = Mathf.Clamp01(t * 1.6f);
 
-            group.alpha = Mathf.SmoothStep(0f, 1f, Mathf.Clamp01(t * 1.35f));
+            group.alpha = Mathf.SmoothStep(0f, 1f, Mathf.Clamp01(t * 2.2f));
             backdropGroup.alpha = Mathf.Lerp(startBackdrop, 1f, Mathf.SmoothStep(0f, 1f, t));
-            panel.localScale = Vector3.one * Mathf.LerpUnclamped(0.84f, 1f, scaleT);
+            float sx = Mathf.LerpUnclamped(1.06f, 1f, backT);
+            float sy = Mathf.LerpUnclamped(0.02f, 1f, 1f - Mathf.Pow(1f - openT, 3f));
+            panel.localScale = new Vector3(sx, sy, 1f);
 
             yield return null;
         }
@@ -395,7 +448,7 @@ public class GameMenuController : MonoBehaviour
 
     private IEnumerator TransitionOutToPlay(RectTransform panel, CanvasGroup group)
     {
-        float duration = 0.2f;
+        float duration = 0.22f;
         float elapsed = 0f;
 
         while (elapsed < duration)
@@ -404,18 +457,25 @@ public class GameMenuController : MonoBehaviour
             float t = Mathf.Clamp01(elapsed / duration);
             group.alpha = 1f - t;
             backdropGroup.alpha = 1f - t;
-            panel.localScale = Vector3.one * Mathf.Lerp(1f, 0.92f, t);
+            panel.localScale = new Vector3(Mathf.Lerp(1f, 1.04f, t), Mathf.Lerp(1f, 0.04f, t * t), 1f);
             yield return null;
         }
 
+        panel.localScale = Vector3.one;
         EnterPlayingStateImmediate();
     }
 
     private IEnumerator AnimateGameOverStats(int finalRound, int finalKills, int finalPoints)
     {
-        if (gameOverStatsText == null) yield break;
+        // Small delay so the numbers start counting once the panel is open
+        float wait = 0.25f;
+        while (wait > 0f)
+        {
+            wait -= Time.unscaledDeltaTime;
+            yield return null;
+        }
 
-        float duration = 0.75f;
+        float duration = 0.9f;
         float elapsed = 0f;
 
         while (elapsed < duration)
@@ -423,22 +483,22 @@ public class GameMenuController : MonoBehaviour
             elapsed += Time.unscaledDeltaTime;
             float t = 1f - Mathf.Pow(1f - Mathf.Clamp01(elapsed / duration), 3f);
 
-            int r = Mathf.RoundToInt(Mathf.Lerp(1f, finalRound, t));
-            int k = Mathf.RoundToInt(Mathf.Lerp(0f, finalKills, t));
-            int p = Mathf.RoundToInt(Mathf.Lerp(0f, finalPoints, t));
-
-            gameOverStatsText.text =
-                $"RONDA ALCANZADA:  <color=#FFD54F>{r}</color>\n" +
-                $"ZOMBIS ELIMINADOS:  <color=#FF8A65>{k}</color>\n" +
-                $"PUNTOS EN PARTIDA:  <color=#69F0AE>${p} PTS</color>";
+            SetGameOverStats(
+                Mathf.RoundToInt(Mathf.Lerp(1f, finalRound, t)),
+                Mathf.RoundToInt(Mathf.Lerp(0f, finalKills, t)),
+                Mathf.RoundToInt(Mathf.Lerp(0f, finalPoints, t)));
 
             yield return null;
         }
 
-        gameOverStatsText.text =
-            $"RONDA ALCANZADA:  <color=#FFD54F>{finalRound}</color>\n" +
-            $"ZOMBIS ELIMINADOS:  <color=#FF8A65>{finalKills}</color>\n" +
-            $"PUNTOS EN PARTIDA:  <color=#69F0AE>${finalPoints} PTS</color>";
+        SetGameOverStats(finalRound, finalKills, finalPoints);
+    }
+
+    private void SetGameOverStats(int round, int kills, int points)
+    {
+        if (goRoundValue != null) goRoundValue.text = round.ToString();
+        if (goKillsValue != null) goKillsValue.text = kills.ToString();
+        if (goPointsValue != null) goPointsValue.text = "$" + points;
     }
 
     private void AnimateHeaders()
@@ -447,43 +507,113 @@ public class GameMenuController : MonoBehaviour
 
         if (currentState == MenuState.StartMenu && titleBadgeRect != null)
         {
-            float pulse = 1f + Mathf.Sin(time * 2.4f) * 0.028f;
+            float pulse = 1f + Mathf.Sin(time * 2.1f) * 0.018f;
             titleBadgeRect.localScale = new Vector3(pulse, pulse, 1f);
         }
         else if (currentState == MenuState.GameOver && gameOverTitleRect != null)
         {
-            float pulse = 1f + Mathf.Sin(time * 3.2f) * 0.032f;
-            gameOverTitleRect.localScale = new Vector3(pulse, pulse, 1f);
+            AnimateGlitchTitle(time);
+        }
+
+        if (newRecordBadge != null && newRecordBadge.activeInHierarchy)
+        {
+            float s = 1f + Mathf.Max(0f, Mathf.Sin(time * 5f)) * 0.06f;
+            newRecordBadge.transform.localScale = new Vector3(s, s, 1f);
         }
     }
 
-    private void AnimateEmbers()
+    private void AnimateGlitchTitle(float time)
+    {
+        if (time >= nextGlitchBurst)
+        {
+            glitchBurstUntil = time + Random.Range(0.08f, 0.2f);
+            nextGlitchBurst = glitchBurstUntil + Random.Range(0.9f, 2.6f);
+        }
+
+        bool burst = time < glitchBurstUntil;
+        float amp = burst ? 14f : 2.5f;
+
+        if (glitchCyanRect != null)
+        {
+            glitchCyanRect.anchoredPosition = new Vector2(-3f + Random.Range(-amp, amp) * 0.5f, Random.Range(-1f, 1f) * (burst ? 4f : 0.5f));
+        }
+        if (glitchMagentaRect != null)
+        {
+            glitchMagentaRect.anchoredPosition = new Vector2(3f + Random.Range(-amp, amp) * 0.5f, Random.Range(-1f, 1f) * (burst ? 4f : 0.5f));
+        }
+        if (glitchMainRect != null)
+        {
+            glitchMainRect.anchoredPosition = burst ? new Vector2(Random.Range(-6f, 6f), 0f) : Vector2.zero;
+        }
+    }
+
+    private void AnimateSynthScene()
+    {
+        float time = Time.unscaledTime;
+
+        // Floor lines scroll towards the viewer
+        if (gridLineContainer != null && gridLines.Count > 0)
+        {
+            float height = gridLineContainer.rect.height;
+            int n = gridLines.Count;
+            for (int i = 0; i < n; i++)
+            {
+                float s = Mathf.Repeat((float)i / n + time * 0.07f, 1f);
+                float v = Mathf.Pow(s, 2.3f); // bunch up near the horizon
+                RectTransform rt = gridLines[i].rectTransform;
+                rt.anchoredPosition = new Vector2(0f, -v * height);
+                rt.sizeDelta = new Vector2(0f, Mathf.Lerp(1.5f, 4f, v));
+                gridLines[i].color = NeonUI.WithAlpha(NeonUI.Magenta, Mathf.SmoothStep(0f, 1f, v * 6f) * 0.75f);
+            }
+        }
+
+        if (sunGlow != null)
+        {
+            sunGlow.color = NeonUI.WithAlpha(NeonUI.Magenta, 0.16f + 0.05f * Mathf.Sin(time * 1.3f));
+        }
+        if (sunRect != null)
+        {
+            sunRect.anchoredPosition = new Vector2(0f, 150f + Mathf.Sin(time * 0.6f) * 6f);
+        }
+    }
+
+    private void SetParticlePalette(bool danger)
+    {
+        Color[] palette = danger
+            ? new[] { NeonUI.Red, NeonUI.Magenta, NeonUI.Orange }
+            : new[] { NeonUI.Green, NeonUI.Magenta, NeonUI.Cyan };
+
+        for (int i = 0; i < particles.Count; i++)
+        {
+            particles[i].tint = palette[i % palette.Length];
+        }
+    }
+
+    private void AnimateParticles()
     {
         float dt = Time.unscaledDeltaTime;
         float time = Time.unscaledTime;
 
-        for (int i = 0; i < embers.Count; i++)
+        for (int i = 0; i < particles.Count; i++)
         {
-            EmberParticle e = embers[i];
-            if (e.rect == null) continue;
+            Particle p = particles[i];
+            if (p.rect == null) continue;
 
-            Vector2 pos = e.rect.anchoredPosition;
-            pos += e.velocity * dt;
-            pos.x += Mathf.Sin(time * 1.6f + e.phase) * 18f * dt;
+            Vector2 pos = p.rect.anchoredPosition;
+            pos += p.velocity * dt;
+            pos.x += Mathf.Sin(time * 1.3f + p.phase) * 16f * dt;
 
             if (pos.y > 580f)
             {
                 pos.y = -580f;
-                pos.x = Random.Range(-920f, 920f);
+                pos.x = Random.Range(-940f, 940f);
             }
 
-            e.rect.anchoredPosition = pos;
+            p.rect.anchoredPosition = pos;
 
-            Color c = currentState == MenuState.GameOver
-                ? new Color(1f, 0.25f, 0.18f, 1f)
-                : new Color(1f, 0.62f, 0.18f, 1f);
-            c.a = e.baseAlpha * (0.6f + 0.4f * Mathf.Sin(time * 3f + e.phase));
-            e.img.color = c;
+            Color c = p.tint;
+            c.a = p.baseAlpha * (0.55f + 0.45f * Mathf.Sin(time * 2.6f + p.phase));
+            p.img.color = c;
         }
     }
 
@@ -491,80 +621,10 @@ public class GameMenuController : MonoBehaviour
     // PROCEDURAL UI CONSTRUCTION
     // =========================================================================
 
-    private void GenerateProceduralSprites()
-    {
-        roundedCardSprite = CreateRoundedRectSprite(64, 64, 14, 2, new Color(1f, 1f, 1f, 1f), new Color(1f, 1f, 1f, 0.22f));
-        roundedButtonSprite = CreateRoundedRectSprite(64, 64, 12, 0, Color.white, Color.white);
-        softCircleSprite = CreateSoftCircleSprite(32);
-    }
-
-    private Sprite CreateRoundedRectSprite(int w, int h, int radius, int borderThickness, Color fill, Color rim)
-    {
-        Texture2D tex = new Texture2D(w, h, TextureFormat.RGBA32, false);
-        tex.wrapMode = TextureWrapMode.Clamp;
-        tex.filterMode = FilterMode.Bilinear;
-
-        Color[] pixels = new Color[w * h];
-        float r = radius;
-
-        for (int y = 0; y < h; y++)
-        {
-            for (int x = 0; x < w; x++)
-            {
-                float dx = Mathf.Max(r - x, 0f, x - (w - 1 - r));
-                float dy = Mathf.Max(r - y, 0f, y - (h - 1 - r));
-                float dist = Mathf.Sqrt(dx * dx + dy * dy);
-
-                float alpha = Mathf.Clamp01(r + 0.5f - dist);
-                if (alpha <= 0f)
-                {
-                    pixels[y * w + x] = Color.clear;
-                }
-                else if (borderThickness > 0 && dist >= r - borderThickness)
-                {
-                    Color c = rim;
-                    c.a *= alpha;
-                    pixels[y * w + x] = c;
-                }
-                else
-                {
-                    Color c = fill;
-                    c.a *= alpha;
-                    pixels[y * w + x] = c;
-                }
-            }
-        }
-
-        tex.SetPixels(pixels);
-        tex.Apply();
-
-        Vector4 border = new Vector4(radius + 2, radius + 2, radius + 2, radius + 2);
-        return Sprite.Create(tex, new Rect(0, 0, w, h), new Vector2(0.5f, 0.5f), 100f, 0, SpriteMeshType.FullRect, border);
-    }
-
-    private Sprite CreateSoftCircleSprite(int size)
-    {
-        Texture2D tex = new Texture2D(size, size, TextureFormat.RGBA32, false);
-        tex.wrapMode = TextureWrapMode.Clamp;
-        float center = (size - 1) * 0.5f;
-
-        for (int y = 0; y < size; y++)
-        {
-            for (int x = 0; x < size; x++)
-            {
-                float d = Vector2.Distance(new Vector2(x, y), new Vector2(center, center)) / center;
-                float a = Mathf.Pow(Mathf.Clamp01(1f - d), 2f);
-                tex.SetPixel(x, y, new Color(1f, 1f, 1f, a));
-            }
-        }
-
-        tex.Apply();
-        return Sprite.Create(tex, new Rect(0, 0, size, size), new Vector2(0.5f, 0.5f));
-    }
-
     private void BuildOverlayUI()
     {
         GameObject canvasObj = new GameObject("MenuOverlayCanvas");
+        canvasObj.layer = 5;
         canvasObj.transform.SetParent(transform, false);
 
         menuCanvas = canvasObj.AddComponent<Canvas>();
@@ -578,174 +638,293 @@ public class GameMenuController : MonoBehaviour
 
         canvasObj.AddComponent<GraphicRaycaster>();
 
-        // Fullscreen dark atmospheric backdrop
-        GameObject bgObj = CreateUIObject("Backdrop", canvasObj.transform);
-        RectTransform bgRt = bgObj.GetComponent<RectTransform>();
-        StretchFull(bgRt);
-
+        // Fullscreen backdrop (its CanvasGroup fades everything atmospheric together)
+        GameObject bgObj = NeonUI.CreateUI("Backdrop", canvasObj.transform);
+        NeonUI.Stretch(bgObj.GetComponent<RectTransform>());
         backdropImage = bgObj.AddComponent<Image>();
-        backdropImage.color = new Color(0.04f, 0.05f, 0.08f, 0.8f);
+        backdropImage.color = NeonUI.WithAlpha(NeonUI.Bg, 0.9f);
         backdropGroup = bgObj.AddComponent<CanvasGroup>();
+        backdropGroup.blocksRaycasts = true;
 
-        // Floating embers layer
-        GameObject emberObj = CreateUIObject("Embers", bgObj.transform);
-        emberContainer = emberObj.GetComponent<RectTransform>();
-        StretchFull(emberContainer);
-        SpawnEmbers(22);
+        BuildSynthScene(bgObj.transform);
 
-        // Build the 3 modal cards
+        particleContainer = NeonUI.CreateRect("Particles", bgObj.transform);
+        NeonUI.Stretch(particleContainer);
+        SpawnParticles(28);
+
+        vignetteImage = NeonUI.VignetteLayer(bgObj.transform, new Color(0f, 0f, 0f, 0.7f));
+
+        // Screens
         BuildStartMenuPanel(canvasObj.transform);
         BuildPauseMenuPanel(canvasObj.transform);
         BuildGameOverPanel(canvasObj.transform);
+
+        // CRT scanlines over everything
+        NeonUI.Scanlines(canvasObj.transform, 0.12f);
     }
 
-    private void SpawnEmbers(int count)
+    // How much the synthwave sky/floor cover the game world on the title screen (0 = invisible, 1 = opaque)
+    private const float SynthSceneOpacity = 0.45f;
+
+    private void BuildSynthScene(Transform parent)
+    {
+        synthScene = NeonUI.CreateRect("SynthwaveScene", parent);
+        NeonUI.Stretch(synthScene);
+
+        const float horizon = 0.43f; // fraction of screen height covered by the floor
+
+        // Sky
+        RectTransform sky = NeonUI.CreateRect("Sky", synthScene);
+        sky.anchorMin = new Vector2(0f, horizon);
+        sky.anchorMax = Vector2.one;
+        sky.offsetMin = Vector2.zero;
+        sky.offsetMax = Vector2.zero;
+        RawImage skyImg = sky.gameObject.AddComponent<RawImage>();
+        skyImg.texture = NeonUI.SkyGradient;
+        skyImg.color = new Color(1f, 1f, 1f, SynthSceneOpacity);
+        skyImg.raycastTarget = false;
+
+        // Sun (anchored on the horizon line) with a soft halo
+        RectTransform sunAnchor = NeonUI.CreateRect("SunAnchor", synthScene);
+        sunAnchor.anchorMin = new Vector2(0.5f, horizon);
+        sunAnchor.anchorMax = new Vector2(0.5f, horizon);
+        sunAnchor.sizeDelta = Vector2.zero;
+
+        GameObject halo = NeonUI.CreateUI("SunHalo", sunAnchor);
+        NeonUI.Place(halo.GetComponent<RectTransform>(), new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f), new Vector2(0f, 150f), new Vector2(980f, 980f));
+        sunGlow = NeonUI.AddImage(halo, NeonUI.SoftCircle, NeonUI.WithAlpha(NeonUI.Magenta, 0.3f), false);
+
+        GameObject sun = NeonUI.CreateUI("Sun", sunAnchor);
+        sunRect = sun.GetComponent<RectTransform>();
+        NeonUI.Place(sunRect, new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f), new Vector2(0f, 150f), new Vector2(520f, 520f));
+        NeonUI.AddImage(sun, NeonUI.Sun, new Color(1f, 1f, 1f, 0.55f), false);
+
+        // Floor (opaque, hides the lower half of the sun)
+        RectTransform floor = NeonUI.CreateRect("Floor", synthScene);
+        floor.anchorMin = Vector2.zero;
+        floor.anchorMax = new Vector2(1f, horizon);
+        floor.offsetMin = Vector2.zero;
+        floor.offsetMax = Vector2.zero;
+        RawImage floorImg = floor.gameObject.AddComponent<RawImage>();
+        floorImg.texture = NeonUI.FloorGradient;
+        floorImg.color = new Color(1f, 1f, 1f, SynthSceneOpacity);
+        floorImg.raycastTarget = false;
+
+        RawImage grid = NeonUI.CreateUI("GridVertical", floor).AddComponent<RawImage>();
+        NeonUI.Stretch(grid.rectTransform);
+        grid.texture = NeonUI.GridTexture;
+        grid.color = NeonUI.WithAlpha(NeonUI.Magenta, 0.4f);
+        grid.raycastTarget = false;
+
+        gridLineContainer = NeonUI.CreateRect("GridHorizontal", floor);
+        NeonUI.Stretch(gridLineContainer);
+        for (int i = 0; i < 16; i++)
+        {
+            GameObject line = NeonUI.CreateUI("Line_" + i, gridLineContainer);
+            RectTransform rt = line.GetComponent<RectTransform>();
+            rt.anchorMin = new Vector2(0f, 1f);
+            rt.anchorMax = new Vector2(1f, 1f);
+            rt.pivot = new Vector2(0.5f, 0.5f);
+            Image img = line.AddComponent<Image>();
+            img.raycastTarget = false;
+            gridLines.Add(img);
+        }
+
+        // Glowing horizon line
+        RectTransform horizonLine = NeonUI.CreateRect("Horizon", synthScene);
+        horizonLine.anchorMin = new Vector2(0f, horizon);
+        horizonLine.anchorMax = new Vector2(1f, horizon);
+        horizonLine.sizeDelta = new Vector2(0f, 3f);
+        horizonLine.anchoredPosition = Vector2.zero;
+        Image hl = horizonLine.gameObject.AddComponent<Image>();
+        hl.color = NeonUI.Magenta;
+        hl.raycastTarget = false;
+        Image hlGlow = NeonUI.GlowLayer(horizonLine, NeonUI.WithAlpha(NeonUI.Magenta, 0.45f));
+        hlGlow.rectTransform.offsetMin = new Vector2(-40f, -26f);
+        hlGlow.rectTransform.offsetMax = new Vector2(40f, 26f);
+    }
+
+    private void SpawnParticles(int count)
     {
         for (int i = 0; i < count; i++)
         {
-            GameObject eObj = CreateUIObject($"Ember_{i}", emberContainer);
-            RectTransform rt = eObj.GetComponent<RectTransform>();
-            float size = Random.Range(10f, 28f);
+            GameObject pObj = NeonUI.CreateUI($"Spore_{i}", particleContainer);
+            RectTransform rt = pObj.GetComponent<RectTransform>();
+            float size = Random.Range(8f, 26f);
             rt.sizeDelta = new Vector2(size, size);
-            rt.anchoredPosition = new Vector2(Random.Range(-920f, 920f), Random.Range(-540f, 540f));
+            rt.anchoredPosition = new Vector2(Random.Range(-940f, 940f), Random.Range(-540f, 540f));
 
-            Image img = eObj.AddComponent<Image>();
-            img.sprite = softCircleSprite;
-            img.raycastTarget = false;
+            Image img = NeonUI.AddImage(pObj, NeonUI.SoftCircle, Color.clear, false);
 
-            embers.Add(new EmberParticle
+            particles.Add(new Particle
             {
                 rect = rt,
                 img = img,
-                velocity = new Vector2(Random.Range(-10f, 10f), Random.Range(28f, 72f)),
-                baseAlpha = Random.Range(0.18f, 0.55f),
-                phase = Random.Range(0f, Mathf.PI * 2f)
+                velocity = new Vector2(Random.Range(-8f, 8f), Random.Range(22f, 64f)),
+                baseAlpha = Random.Range(0.2f, 0.6f),
+                phase = Random.Range(0f, Mathf.PI * 2f),
+                tint = NeonUI.Green
             });
         }
     }
 
     private void BuildStartMenuPanel(Transform parent)
     {
-        startPanel = CreateCardPanel("StartMenuPanel", parent, new Vector2(760f, 650f), new Color(0.08f, 0.09f, 0.13f, 0.96f), new Color(1f, 0.55f, 0.12f, 0.9f), out startGroup);
+        startPanel = NeonUI.CreateRect("StartMenuPanel", parent);
+        NeonUI.Stretch(startPanel);
+        startGroup = startPanel.gameObject.AddComponent<CanvasGroup>();
 
-        // Title container (pulsing)
-        GameObject titleWrap = CreateUIObject("TitleBadge", startPanel);
-        titleBadgeRect = titleWrap.GetComponent<RectTransform>();
-        SetTopAnchored(titleBadgeRect, -38f, new Vector2(680f, 130f));
+        Vector2 center = new Vector2(0.5f, 0.5f);
 
-        CreateLabel(titleBadgeRect, "SubTag", "SUPERVIVENCIA ISOMÉTRICA DE HORDAS", 19f, new Color(1f, 0.65f, 0.2f), FontStyles.Bold, new Vector2(0f, -8f), new Vector2(660f, 30f));
-        CreateLabel(titleBadgeRect, "MainTitle", "MAMBO: ZOMBIE SHOOTER", 46f, Color.white, FontStyles.Bold, new Vector2(0f, -46f), new Vector2(700f, 75f));
+        // ---- Title block (pulses gently) ----
+        titleBadgeRect = NeonUI.CreateRect("TitleBlock", startPanel);
+        NeonUI.Place(titleBadgeRect, center, center, new Vector2(0f, 250f), new Vector2(1200f, 330f));
 
-        // Record pill
-        GameObject recPill = CreateUIObject("RecordPill", startPanel);
-        RectTransform recRt = recPill.GetComponent<RectTransform>();
-        SetTopAnchored(recRt, -175f, new Vector2(560f, 46f));
-        Image recBg = recPill.AddComponent<Image>();
-        recBg.sprite = roundedButtonSprite;
-        recBg.type = Image.Type.Sliced;
-        recBg.color = new Color(0.14f, 0.16f, 0.22f, 0.95f);
+        TextMeshProUGUI title = NeonUI.Text(titleBadgeRect, "MainTitle", "MAMBO", 196f, NeonUI.TextMain, true, NeonUI.WithAlpha(NeonUI.Magenta, 0.85f), 0.65f);
+        title.characterSpacing = 4f;
+        NeonUI.Place(title.rectTransform, center, center, new Vector2(0f, 62f), new Vector2(1200f, 210f));
 
-        startRecordText = CreateLabel(recRt, "RecordText", "MEJOR RONDA: 1   |   RÉCORD BAJAS: 0", 20f, new Color(1f, 0.86f, 0.38f), FontStyles.Bold, Vector2.zero, new Vector2(540f, 46f), true);
+        RectTransform subWrap = NeonUI.CreateRect("SubtitleWrap", titleBadgeRect);
+        NeonUI.Place(subWrap, center, center, new Vector2(0f, -72f), new Vector2(1100f, 80f));
+        subWrap.gameObject.AddComponent<NeonFlicker>();
+        TextMeshProUGUI subtitle = NeonUI.Text(subWrap, "Subtitle", "ZOMBIE SHOOTER", 62f, NeonUI.Green, true, NeonUI.WithAlpha(NeonUI.Green, 0.8f), 0.6f);
+        subtitle.characterSpacing = 18f;
+        NeonUI.Stretch(subtitle.rectTransform);
 
-        // Action buttons
-        CreateStyledButton(startPanel, "BtnPlay", "JUGAR AHORA", new Vector2(0f, -250f), new Vector2(420f, 68f),
-            new Color(0.92f, 0.36f, 0.12f), new Color(1f, 0.48f, 0.18f), 28f, OnPlayButtonClicked);
+        TextMeshProUGUI tagline = NeonUI.Text(titleBadgeRect, "Tagline", "SUPERVIVENCIA DE HORDAS  ·  ARCADE", 20f, NeonUI.Cyan, false, NeonUI.WithAlpha(NeonUI.Cyan, 0.5f), 0.3f);
+        tagline.characterSpacing = 22f;
+        NeonUI.Place(tagline.rectTransform, center, center, new Vector2(0f, -136f), new Vector2(1000f, 34f));
 
-        CreateStyledButton(startPanel, "BtnControls", "VER CONTROLES", new Vector2(0f, -334f), new Vector2(420f, 56f),
-            new Color(0.18f, 0.21f, 0.29f), new Color(0.26f, 0.30f, 0.42f), 22f, ToggleControlsHint);
+        // ---- Buttons ----
+        NeonUI.CreateButton(startPanel, "BtnPlay", "JUGAR", new Vector2(0f, -40f), new Vector2(480f, 92f),
+            NeonUI.Green, true, 44f, OnPlayButtonClicked);
 
-        CreateStyledButton(startPanel, "BtnQuit", "SALIR DEL JUEGO", new Vector2(0f, -404f), new Vector2(420f, 56f),
-            new Color(0.32f, 0.12f, 0.15f), new Color(0.46f, 0.16f, 0.2f), 22f, QuitGame);
+        NeonUI.CreateButton(startPanel, "BtnControls", "CONTROLES", new Vector2(-126f, -152f), new Vector2(232f, 64f),
+            NeonUI.Cyan, false, 22f, ToggleControlsHint);
 
-        // Collapsible controls box at bottom of card
-        controlsHintBox = CreateUIObject("ControlsHintBox", startPanel);
+        NeonUI.CreateButton(startPanel, "BtnQuit", "SALIR", new Vector2(126f, -152f), new Vector2(232f, 64f),
+            NeonUI.Magenta, false, 22f, QuitGame);
+
+        // ---- Collapsible controls box ----
+        controlsHintBox = NeonUI.CreateUI("ControlsHintBox", startPanel);
         RectTransform hintRt = controlsHintBox.GetComponent<RectTransform>();
-        SetTopAnchored(hintRt, -478f, new Vector2(660f, 138f));
-        Image hintBg = controlsHintBox.AddComponent<Image>();
-        hintBg.sprite = roundedButtonSprite;
-        hintBg.type = Image.Type.Sliced;
-        hintBg.color = new Color(0.05f, 0.06f, 0.09f, 0.92f);
+        NeonUI.Place(hintRt, center, center, new Vector2(0f, -290f), new Vector2(860f, 160f));
+        NeonUI.Layer(hintRt, "Body", NeonUI.RoundedFill, NeonUI.PanelFill);
+        NeonUI.Layer(hintRt, "Outline", NeonUI.RoundedOutline, NeonUI.WithAlpha(NeonUI.Cyan, 0.6f));
 
-        CreateLabel(
-            hintRt,
-            "ControlsText",
-            "<b>PC:</b> WASD Mover  |  Clic Izq Disparar  |  Clic Der Golpe  |  R Recargar  |  Q Arma  |  E Comprar\n" +
-            "<b>MÓVIL:</b> Stick Izq Mover  |  Stick Der Apuntar/Disparar  |  Swipe Der Golpe  |  Doble Tap Dash",
-            17.5f,
-            new Color(0.82f, 0.86f, 0.92f),
-            FontStyles.Normal,
-            Vector2.zero,
-            new Vector2(630f, 126f),
-            true
-        );
+        string key = NeonUI.Html(NeonUI.Cyan);
+        string dim = NeonUI.Html(NeonUI.TextDim);
+        TextMeshProUGUI pcText = NeonUI.Text(hintRt, "PcControls",
+            $"<color={NeonUI.Html(NeonUI.Green)}>PC</color>\n" +
+            $"<color={key}>WASD</color> <color={dim}>mover</color>    <color={key}>CLIC IZQ</color> <color={dim}>disparar</color>\n" +
+            $"<color={key}>CLIC DER</color> <color={dim}>golpe</color>    <color={key}>R</color> <color={dim}>recargar</color>\n" +
+            $"<color={key}>Q</color> <color={dim}>cambiar arma</color>    <color={key}>E</color> <color={dim}>comprar</color>",
+            18f, NeonUI.TextMain, false, null, 0f, TextAlignmentOptions.TopLeft);
+        pcText.lineSpacing = 12f;
+        NeonUI.Place(pcText.rectTransform, new Vector2(0f, 0.5f), new Vector2(0f, 0.5f), new Vector2(36f, 0f), new Vector2(400f, 130f));
+
+        TextMeshProUGUI mobileText = NeonUI.Text(hintRt, "MobileControls",
+            $"<color={NeonUI.Html(NeonUI.Magenta)}>MÓVIL</color>\n" +
+            $"<color={key}>STICK IZQ</color> <color={dim}>mover</color>\n" +
+            $"<color={key}>STICK DER</color> <color={dim}>apuntar / disparar</color>\n" +
+            $"<color={key}>SWIPE</color> <color={dim}>golpe</color>    <color={key}>DOBLE TAP</color> <color={dim}>dash</color>",
+            18f, NeonUI.TextMain, false, null, 0f, TextAlignmentOptions.TopLeft);
+        mobileText.lineSpacing = 12f;
+        NeonUI.Place(mobileText.rectTransform, new Vector2(1f, 0.5f), new Vector2(1f, 0.5f), new Vector2(-36f, 0f), new Vector2(380f, 130f));
+
         controlsHintBox.SetActive(false);
+
+        // ---- Hi-score strip ----
+        RectTransform rec = NeonUI.CreateRect("HiScore", startPanel);
+        NeonUI.Place(rec, new Vector2(0.5f, 0f), new Vector2(0.5f, 0f), new Vector2(0f, 64f), new Vector2(660f, 58f));
+        NeonUI.Layer(rec, "Body", NeonUI.RoundedFill, new Color(0f, 0f, 0f, 0.55f));
+        NeonUI.Layer(rec, "Outline", NeonUI.RoundedOutline, NeonUI.WithAlpha(NeonUI.Yellow, 0.55f));
+        startRecordText = NeonUI.Text(rec, "RecordText", "", 24f, NeonUI.TextMain, false, NeonUI.WithAlpha(NeonUI.Yellow, 0.35f), 0.25f);
+        startRecordText.characterSpacing = 4f;
+        NeonUI.Stretch(startRecordText.rectTransform);
+
+        TextMeshProUGUI footer = NeonUI.Text(startPanel, "Footer", "ENTER  JUGAR     ·     ESC  PAUSA", 15f, NeonUI.TextDim);
+        footer.characterSpacing = 16f;
+        NeonUI.Place(footer.rectTransform, new Vector2(0.5f, 0f), new Vector2(0.5f, 0f), new Vector2(0f, 22f), new Vector2(800f, 26f));
     }
 
     private void BuildPauseMenuPanel(Transform parent)
     {
-        pausePanel = CreateCardPanel("PauseMenuPanel", parent, new Vector2(640f, 520f), new Color(0.08f, 0.1f, 0.14f, 0.97f), new Color(0.25f, 0.72f, 1f, 0.9f), out pauseGroup);
+        pausePanel = NeonUI.Panel(parent, "PauseMenuPanel", new Vector2(640f, 620f), NeonUI.Cyan, out pauseGroup);
+        Vector2 top = new Vector2(0.5f, 1f);
+        Vector2 center = new Vector2(0.5f, 0.5f);
 
-        CreateLabel(pausePanel, "PauseSub", "PARTIDA EN ESPERA", 19f, new Color(0.45f, 0.8f, 1f), FontStyles.Bold, new Vector2(0f, -42f), new Vector2(560f, 30f));
-        CreateLabel(pausePanel, "PauseTitle", "JUEGO PAUSADO", 42f, Color.white, FontStyles.Bold, new Vector2(0f, -76f), new Vector2(580f, 62f));
+        TextMeshProUGUI caption = NeonUI.Text(pausePanel, "PauseSub", "PARTIDA EN ESPERA", 18f, NeonUI.Cyan);
+        caption.characterSpacing = 18f;
+        NeonUI.Place(caption.rectTransform, top, top, new Vector2(0f, -40f), new Vector2(560f, 28f));
 
-        // Stats box
-        GameObject statsBox = CreateUIObject("PauseStatsBox", pausePanel);
-        RectTransform statsRt = statsBox.GetComponent<RectTransform>();
-        SetTopAnchored(statsRt, -155f, new Vector2(520f, 86f));
-        Image statsBg = statsBox.AddComponent<Image>();
-        statsBg.sprite = roundedButtonSprite;
-        statsBg.type = Image.Type.Sliced;
-        statsBg.color = new Color(0.13f, 0.15f, 0.21f, 0.95f);
+        TextMeshProUGUI title = NeonUI.Text(pausePanel, "PauseTitle", "PAUSA", 96f, NeonUI.TextMain, true, NeonUI.WithAlpha(NeonUI.Cyan, 0.85f), 0.6f);
+        title.characterSpacing = 10f;
+        NeonUI.Place(title.rectTransform, top, top, new Vector2(0f, -66f), new Vector2(580f, 116f));
 
-        pauseStatsText = CreateLabel(statsRt, "StatsTxt", "", 21f, Color.white, FontStyles.Bold, Vector2.zero, new Vector2(490f, 78f), true);
+        pauseRoundValue = NeonUI.StatChip(pausePanel, "RoundChip", "RONDA", NeonUI.Yellow, new Vector2(-188f, -200f), new Vector2(172f, 108f));
+        pauseKillsValue = NeonUI.StatChip(pausePanel, "KillsChip", "BAJAS", NeonUI.Orange, new Vector2(0f, -200f), new Vector2(172f, 108f));
+        pausePointsValue = NeonUI.StatChip(pausePanel, "PointsChip", "PUNTOS", NeonUI.Green, new Vector2(188f, -200f), new Vector2(172f, 108f));
 
-        CreateStyledButton(pausePanel, "BtnResume", "CONTINUAR", new Vector2(0f, -268f), new Vector2(390f, 64f),
-            new Color(0.16f, 0.62f, 0.36f), new Color(0.22f, 0.76f, 0.45f), 26f, ResumeGame);
+        NeonUI.CreateButton(pausePanel, "BtnResume", "CONTINUAR", new Vector2(0f, -72f), new Vector2(440f, 82f),
+            NeonUI.Green, true, 36f, ResumeGame, center);
 
-        CreateStyledButton(pausePanel, "BtnRestart", "REINICIAR PARTIDA", new Vector2(0f, -346f), new Vector2(390f, 56f),
-            new Color(0.20f, 0.24f, 0.34f), new Color(0.28f, 0.34f, 0.46f), 22f, RestartMatch);
+        NeonUI.CreateButton(pausePanel, "BtnRestart", "REINICIAR", new Vector2(0f, -170f), new Vector2(440f, 64f),
+            NeonUI.Cyan, false, 22f, RestartMatch, center);
 
-        CreateStyledButton(pausePanel, "BtnMainMenu", "MENÚ PRINCIPAL", new Vector2(0f, -416f), new Vector2(390f, 56f),
-            new Color(0.36f, 0.14f, 0.17f), new Color(0.50f, 0.18f, 0.22f), 22f, ReturnToMainMenu);
+        NeonUI.CreateButton(pausePanel, "BtnMainMenu", "MENÚ PRINCIPAL", new Vector2(0f, -248f), new Vector2(440f, 64f),
+            NeonUI.Magenta, false, 22f, ReturnToMainMenu, center);
     }
 
     private void BuildGameOverPanel(Transform parent)
     {
-        gameOverPanel = CreateCardPanel("GameOverPanel", parent, new Vector2(680f, 560f), new Color(0.10f, 0.06f, 0.08f, 0.97f), new Color(0.95f, 0.2f, 0.22f, 0.95f), out gameOverGroup);
+        gameOverPanel = NeonUI.Panel(parent, "GameOverPanel", new Vector2(720f, 680f), NeonUI.Red, out gameOverGroup, 0.3f);
+        Vector2 top = new Vector2(0.5f, 1f);
+        Vector2 center = new Vector2(0.5f, 0.5f);
 
-        GameObject goHeader = CreateUIObject("GameOverHeader", gameOverPanel);
-        gameOverTitleRect = goHeader.GetComponent<RectTransform>();
-        SetTopAnchored(gameOverTitleRect, -38f, new Vector2(620f, 110f));
+        TextMeshProUGUI caption = NeonUI.Text(gameOverPanel, "GoSub", "FIN DE LA PARTIDA", 18f, NeonUI.Red);
+        caption.characterSpacing = 18f;
+        NeonUI.Place(caption.rectTransform, top, top, new Vector2(0f, -40f), new Vector2(600f, 28f));
 
-        CreateLabel(gameOverTitleRect, "GoSub", "FIN DE LA SUPERVIVENCIA", 19f, new Color(1f, 0.45f, 0.45f), FontStyles.Bold, new Vector2(0f, -6f), new Vector2(580f, 28f));
-        CreateLabel(gameOverTitleRect, "GoTitle", "¡HAS CAÍDO!", 48f, new Color(1f, 0.28f, 0.28f), FontStyles.Bold, new Vector2(0f, -42f), new Vector2(600f, 70f));
+        // Glitch title: cyan + magenta ghost copies jitter behind the main text
+        gameOverTitleRect = NeonUI.CreateRect("GameOverHeader", gameOverPanel);
+        NeonUI.Place(gameOverTitleRect, top, top, new Vector2(0f, -66f), new Vector2(680f, 128f));
 
-        // New Record Badge
-        newRecordBadge = CreateUIObject("NewRecordBadge", gameOverPanel);
+        TextMeshProUGUI ghostCyan = NeonUI.Text(gameOverTitleRect, "GhostCyan", "GAME OVER", 104f, NeonUI.WithAlpha(NeonUI.Cyan, 0.55f), true);
+        glitchCyanRect = ghostCyan.rectTransform;
+        NeonUI.Stretch(glitchCyanRect);
+
+        TextMeshProUGUI ghostMagenta = NeonUI.Text(gameOverTitleRect, "GhostMagenta", "GAME OVER", 104f, NeonUI.WithAlpha(NeonUI.Magenta, 0.55f), true);
+        glitchMagentaRect = ghostMagenta.rectTransform;
+        NeonUI.Stretch(glitchMagentaRect);
+
+        TextMeshProUGUI main = NeonUI.Text(gameOverTitleRect, "GoTitle", "GAME OVER", 104f, NeonUI.TextMain, true, NeonUI.WithAlpha(NeonUI.Red, 0.9f), 0.65f);
+        glitchMainRect = main.rectTransform;
+        NeonUI.Stretch(glitchMainRect);
+
+        gameOverSubtitle = NeonUI.Text(gameOverPanel, "GoSubtitle", "", 21f, NeonUI.TextDim);
+        gameOverSubtitle.characterSpacing = 6f;
+        NeonUI.Place(gameOverSubtitle.rectTransform, top, top, new Vector2(0f, -196f), new Vector2(640f, 32f));
+
+        // New record badge (solid yellow pill with dark text)
+        newRecordBadge = NeonUI.CreateUI("NewRecordBadge", gameOverPanel);
         RectTransform badgeRt = newRecordBadge.GetComponent<RectTransform>();
-        SetTopAnchored(badgeRt, -150f, new Vector2(280f, 38f));
-        Image badgeBg = newRecordBadge.AddComponent<Image>();
-        badgeBg.sprite = roundedButtonSprite;
-        badgeBg.type = Image.Type.Sliced;
-        badgeBg.color = new Color(0.85f, 0.58f, 0.08f, 0.95f);
-        CreateLabel(badgeRt, "BadgeTxt", "¡NUEVO RÉCORD!", 19f, Color.white, FontStyles.Bold, Vector2.zero, new Vector2(260f, 36f), true);
+        NeonUI.Place(badgeRt, top, new Vector2(0.5f, 0.5f), new Vector2(0f, -262f), new Vector2(300f, 46f));
+        NeonUI.GlowLayer(badgeRt, NeonUI.WithAlpha(NeonUI.Yellow, 0.4f));
+        NeonUI.Layer(badgeRt, "Body", NeonUI.RoundedFill, NeonUI.Yellow);
+        TextMeshProUGUI badgeTxt = NeonUI.Text(badgeRt, "BadgeTxt", "¡NUEVO RÉCORD!", 22f, NeonUI.Bg, true);
+        badgeTxt.characterSpacing = 6f;
+        NeonUI.Stretch(badgeTxt.rectTransform);
 
-        // Summary box
-        GameObject statsBox = CreateUIObject("GameOverStatsBox", gameOverPanel);
-        RectTransform statsRt = statsBox.GetComponent<RectTransform>();
-        SetTopAnchored(statsRt, -202f, new Vector2(540f, 138f));
-        Image statsBg = statsBox.AddComponent<Image>();
-        statsBg.sprite = roundedButtonSprite;
-        statsBg.type = Image.Type.Sliced;
-        statsBg.color = new Color(0.15f, 0.09f, 0.11f, 0.95f);
+        goRoundValue = NeonUI.StatChip(gameOverPanel, "RoundChip", "RONDA", NeonUI.Yellow, new Vector2(-198f, -304f), new Vector2(182f, 108f));
+        goKillsValue = NeonUI.StatChip(gameOverPanel, "KillsChip", "BAJAS", NeonUI.Orange, new Vector2(0f, -304f), new Vector2(182f, 108f));
+        goPointsValue = NeonUI.StatChip(gameOverPanel, "PointsChip", "PUNTOS", NeonUI.Green, new Vector2(198f, -304f), new Vector2(182f, 108f));
 
-        gameOverStatsText = CreateLabel(statsRt, "GoStatsTxt", "", 23f, Color.white, FontStyles.Bold, Vector2.zero, new Vector2(500f, 124f), true);
+        NeonUI.CreateButton(gameOverPanel, "BtnRetry", "REINTENTAR", new Vector2(0f, -164f), new Vector2(460f, 84f),
+            NeonUI.Green, true, 36f, RestartMatch, center);
 
-        CreateStyledButton(gameOverPanel, "BtnRetry", "REINTENTAR", new Vector2(0f, -366f), new Vector2(400f, 66f),
-            new Color(0.88f, 0.24f, 0.22f), new Color(1f, 0.34f, 0.30f), 27f, RestartMatch);
-
-        CreateStyledButton(gameOverPanel, "BtnGoMenu", "MENÚ PRINCIPAL", new Vector2(0f, -448f), new Vector2(400f, 56f),
-            new Color(0.22f, 0.18f, 0.24f), new Color(0.32f, 0.26f, 0.35f), 22f, ReturnToMainMenu);
+        NeonUI.CreateButton(gameOverPanel, "BtnGoMenu", "MENÚ PRINCIPAL", new Vector2(0f, -264f), new Vector2(460f, 64f),
+            NeonUI.Magenta, false, 22f, ReturnToMainMenu, center);
     }
 
     private void BuildHUDPauseButton()
@@ -754,192 +933,22 @@ public class GameMenuController : MonoBehaviour
         Transform hudParent = (ui != null && ui.scoreText != null) ? ui.scoreText.transform.parent : null;
         if (hudParent == null) return;
 
-        hudPauseBtnObj = CreateUIObject("HUDPauseButton", hudParent);
+        Button btn = NeonUI.CreateButton(hudParent, "HUDPauseButton", "", new Vector2(-28f, -26f), new Vector2(64f, 64f),
+            NeonUI.Cyan, false, 10f, PauseGame, new Vector2(1f, 1f));
+        hudPauseBtnObj = btn.gameObject;
         hudPauseBtnObj.transform.SetAsLastSibling();
 
         RectTransform rt = hudPauseBtnObj.GetComponent<RectTransform>();
-        rt.anchorMin = new Vector2(1f, 1f);
-        rt.anchorMax = new Vector2(1f, 1f);
         rt.pivot = new Vector2(1f, 1f);
-        rt.anchoredPosition = new Vector2(-225f, -18f);
-        rt.sizeDelta = new Vector2(48f, 48f);
 
-        Image bg = hudPauseBtnObj.AddComponent<Image>();
-        bg.sprite = roundedButtonSprite;
-        bg.type = Image.Type.Sliced;
-        bg.color = new Color(0.12f, 0.14f, 0.2f, 0.88f);
-
-        Button btn = hudPauseBtnObj.AddComponent<Button>();
-        btn.targetGraphic = bg;
-        btn.onClick.AddListener(PauseGame);
-
-        MenuButtonAnimator anim = hudPauseBtnObj.AddComponent<MenuButtonAnimator>();
-        anim.Configure(bg, new Color(0.12f, 0.14f, 0.2f, 0.88f), new Color(0.24f, 0.3f, 0.42f, 0.98f));
-
-        CreateLabel(rt, "PauseIcon", "||", 24f, Color.white, FontStyles.Bold, Vector2.zero, new Vector2(48f, 48f), true);
-    }
-
-    // =========================================================================
-    // UI BUILDER HELPERS
-    // =========================================================================
-
-    private RectTransform CreateCardPanel(string name, Transform parent, Vector2 size, Color cardColor, Color accentColor, out CanvasGroup group)
-    {
-        GameObject panelObj = CreateUIObject(name, parent);
-        RectTransform rt = panelObj.GetComponent<RectTransform>();
-        rt.anchorMin = new Vector2(0.5f, 0.5f);
-        rt.anchorMax = new Vector2(0.5f, 0.5f);
-        rt.pivot = new Vector2(0.5f, 0.5f);
-        rt.anchoredPosition = Vector2.zero;
-        rt.sizeDelta = size;
-
-        Image cardImg = panelObj.AddComponent<Image>();
-        cardImg.sprite = roundedCardSprite;
-        cardImg.type = Image.Type.Sliced;
-        cardImg.color = cardColor;
-
-        group = panelObj.AddComponent<CanvasGroup>();
-
-        // Glowing top accent bar
-        GameObject accent = CreateUIObject("TopAccent", rt);
-        RectTransform accRt = accent.GetComponent<RectTransform>();
-        SetTopAnchored(accRt, -10f, new Vector2(size.x - 44f, 6f));
-        Image accImg = accent.AddComponent<Image>();
-        accImg.sprite = roundedButtonSprite;
-        accImg.type = Image.Type.Sliced;
-        accImg.color = accentColor;
-        accImg.raycastTarget = false;
-
-        return rt;
-    }
-
-    private Button CreateStyledButton(Transform parent, string name, string label, Vector2 topOffset, Vector2 size, Color baseColor, Color hoverColor, float fontSize, UnityEngine.Events.UnityAction onClick)
-    {
-        GameObject btnObj = CreateUIObject(name, parent);
-        RectTransform rt = btnObj.GetComponent<RectTransform>();
-        rt.anchorMin = new Vector2(0.5f, 1f);
-        rt.anchorMax = new Vector2(0.5f, 1f);
-        rt.pivot = new Vector2(0.5f, 0.5f);
-        rt.anchoredPosition = topOffset - new Vector2(0f, size.y * 0.5f);
-        rt.sizeDelta = size;
-
-        Image img = btnObj.AddComponent<Image>();
-        img.sprite = roundedButtonSprite;
-        img.type = Image.Type.Sliced;
-        img.color = baseColor;
-
-        Button btn = btnObj.AddComponent<Button>();
-        btn.transition = Selectable.Transition.None;
-        btn.targetGraphic = img;
-        btn.onClick.AddListener(onClick);
-
-        MenuButtonAnimator anim = btnObj.AddComponent<MenuButtonAnimator>();
-        anim.Configure(img, baseColor, hoverColor);
-
-        CreateLabel(rt, "Label", label, fontSize, Color.white, FontStyles.Bold, Vector2.zero, size, true);
-        return btn;
-    }
-
-    private TextMeshProUGUI CreateLabel(Transform parent, string name, string content, float fontSize, Color color, FontStyles style, Vector2 topOffset, Vector2 size, bool centerInParent = false)
-    {
-        GameObject txtObj = CreateUIObject(name, parent);
-        RectTransform rt = txtObj.GetComponent<RectTransform>();
-
-        if (centerInParent)
+        // Pause icon: two glowing bars
+        for (int i = 0; i < 2; i++)
         {
-            rt.anchorMin = new Vector2(0.5f, 0.5f);
-            rt.anchorMax = new Vector2(0.5f, 0.5f);
-            rt.pivot = new Vector2(0.5f, 0.5f);
-            rt.anchoredPosition = topOffset;
-        }
-        else
-        {
-            SetTopAnchored(rt, topOffset.y, size);
-        }
-
-        rt.sizeDelta = size;
-
-        TextMeshProUGUI tmp = txtObj.AddComponent<TextMeshProUGUI>();
-        if (sharedFont != null)
-        {
-            tmp.font = sharedFont;
-        }
-        tmp.text = content;
-        tmp.fontSize = fontSize;
-        tmp.fontStyle = style;
-        tmp.color = color;
-        tmp.alignment = TextAlignmentOptions.Center;
-        tmp.raycastTarget = false;
-        return tmp;
-    }
-
-    private GameObject CreateUIObject(string name, Transform parent)
-    {
-        GameObject obj = new GameObject(name, typeof(RectTransform));
-        obj.layer = 5; // UI Layer
-        obj.transform.SetParent(parent, false);
-        return obj;
-    }
-
-    private void StretchFull(RectTransform rt)
-    {
-        rt.anchorMin = Vector2.zero;
-        rt.anchorMax = Vector2.one;
-        rt.offsetMin = Vector2.zero;
-        rt.offsetMax = Vector2.zero;
-    }
-
-    private void SetTopAnchored(RectTransform rt, float yOffset, Vector2 size)
-    {
-        rt.anchorMin = new Vector2(0.5f, 1f);
-        rt.anchorMax = new Vector2(0.5f, 1f);
-        rt.pivot = new Vector2(0.5f, 1f);
-        rt.anchoredPosition = new Vector2(0f, yOffset);
-        rt.sizeDelta = size;
-    }
-}
-
-public class MenuButtonAnimator : MonoBehaviour, IPointerEnterHandler, IPointerExitHandler, IPointerDownHandler, IPointerUpHandler
-{
-    private Image targetImage;
-    private Color normalColor = Color.white;
-    private Color hoverColor = Color.white;
-    private bool isHovered = false;
-    private bool isPressed = false;
-    private Vector3 currentScale = Vector3.one;
-
-    public void Configure(Image img, Color baseCol, Color hoverCol)
-    {
-        targetImage = img;
-        normalColor = baseCol;
-        hoverColor = hoverCol;
-    }
-
-    void OnEnable()
-    {
-        isHovered = false;
-        isPressed = false;
-        currentScale = Vector3.one;
-        transform.localScale = Vector3.one;
-        if (targetImage != null) targetImage.color = normalColor;
-    }
-
-    void Update()
-    {
-        float targetFactor = isPressed ? 0.94f : (isHovered ? 1.05f : 1.0f);
-        Vector3 desiredScale = Vector3.one * targetFactor;
-        currentScale = Vector3.Lerp(currentScale, desiredScale, Mathf.Clamp01(Time.unscaledDeltaTime * 16f));
-        transform.localScale = currentScale;
-
-        if (targetImage != null)
-        {
-            Color desiredColor = isHovered || isPressed ? hoverColor : normalColor;
-            targetImage.color = Color.Lerp(targetImage.color, desiredColor, Mathf.Clamp01(Time.unscaledDeltaTime * 14f));
+            GameObject bar = NeonUI.CreateUI(i == 0 ? "BarL" : "BarR", rt);
+            NeonUI.Place(bar.GetComponent<RectTransform>(), new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f),
+                new Vector2(i == 0 ? -8f : 8f, 0f), new Vector2(8f, 26f));
+            NeonUI.AddImage(bar, NeonUI.RoundedFill, NeonUI.TextMain);
+            bar.GetComponent<Image>().pixelsPerUnitMultiplier = 4f; // keep the corner radius small on a tiny rect
         }
     }
-
-    public void OnPointerEnter(PointerEventData eventData) => isHovered = true;
-    public void OnPointerExit(PointerEventData eventData) { isHovered = false; isPressed = false; }
-    public void OnPointerDown(PointerEventData eventData) => isPressed = true;
-    public void OnPointerUp(PointerEventData eventData) => isPressed = false;
 }

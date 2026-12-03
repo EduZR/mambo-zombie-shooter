@@ -2512,6 +2512,7 @@ MonoBehaviour:
   yellowLevelText: {fileID: 771754454}
   redLevelText: {fileID: 2111251943}
   purpleLevelText: {fileID: 1516105194}
+  scaleHudWithScreen: 1
 --- !u!1 &566345177
 GameObject:
   m_ObjectHideFlags: 0
@@ -3034,7 +3035,7 @@ GameObject:
   m_Icon: {fileID: 0}
   m_NavMeshLayer: 0
   m_StaticEditorFlags: 0
-  m_IsActive: 1
+  m_IsActive: 0
 --- !u!114 &617347071
 MonoBehaviour:
   m_ObjectHideFlags: 0
@@ -3439,7 +3440,11 @@ MonoBehaviour:
   zombiePrefab: {fileID: 4437481492671255974, guid: 0fab2f275fbc2c641975e83dd36bc44e, type: 3}
   spawnInterval: 3
   spawnRadius: 15
-  restTime: 5
+  minSpawnDistance: 5
+  restTime: 3.7
+  arenaMinXZ: {x: -23, y: -33.5}
+  arenaMaxXZ: {x: 23.5, y: 13.5}
+  wallPadding: 1.5
   currentRound: 1
   baseZombies: 3
   zombiesPerRound: 2
@@ -4834,6 +4839,7 @@ MonoBehaviour:
   weaponHolder: {fileID: 1970615583}
   bulletPrefab: {fileID: 9079738635589717220, guid: c75b7c3a42e60b147920dd9e6d0395e3, type: 3}
   baseReloadDuration: 1.8
+  infiniteReserveAmmo: 1
   animator: {fileID: 0}
 --- !u!1 &1127765267
 GameObject:
@@ -6430,6 +6436,7 @@ MonoBehaviour:
   m_Name: 
   m_EditorClassIdentifier: Assembly-CSharp::ScoreManager
   points: 0
+  kills: 0
 --- !u!4 &1791202342
 Transform:
   m_ObjectHideFlags: 0

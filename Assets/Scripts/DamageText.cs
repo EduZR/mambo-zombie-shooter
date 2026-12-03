@@ -20,6 +20,11 @@ public class DamageText : MonoBehaviour
         if (textMesh != null)
         {
             originalColor = textMesh.color;
+
+            // Arcade-neon look: heavy italic numbers with a glow in their own colour
+            float size = textMesh.fontSize;
+            NeonUI.StyleText(textMesh, true, NeonUI.WithAlpha(originalColor, 0.6f), 0.35f);
+            textMesh.fontSize = size;
         }
 
         // Apply a small random offset so multiple damage numbers don't overlay exactly

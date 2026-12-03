@@ -63,6 +63,14 @@ public class Zombie : MonoBehaviour
     private static readonly int TakeDamageHash = Animator.StringToHash("TakeDamage");
     private static readonly int DieHash = Animator.StringToHash("Die");
 
+    // Smooth movement: the NavMeshAgent only plans the path, the Rigidbody does the moving
+    [Header("Movement Smoothing")]
+    public float acceleration = 25f;      // How fast the zombie reaches its walking speed
+    public float turnSpeed = 10f;         // How fast it turns towards where it walks
+    public float repathInterval = 0.2f;   // Seconds between path recalculations
+    private float repathTimer = 0f;
+    private Vector3 lastDestination = new Vector3(float.MaxValue, 0f, 0f);
+
     public bool IsImmobilized => stunTimer > 0f;
     public bool IsDead => isDead;
 
@@ -82,13 +90,18 @@ public class Zombie : MonoBehaviour
         if (agent != null)
         {
             agent.baseOffset = transform.localScale.y / 2f;
+
+            // The agent must NOT move the transform: the Rigidbody moves it (otherwise both fight -> stutter)
+            agent.updatePosition = false;
+            agent.updateRotation = false;
         }
 
         // Find the player automatically in the scene
         player = FindObjectOfType<PlayerMovement>();
 
-        // We freeze X and Y rotations so it doesn't roll like a ball.
-        rb.constraints = RigidbodyConstraints.FreezeRotationX | RigidbodyConstraints.FreezeRotationY;
+        // Physics never rotates the zombie (no rolling, no spinning when bumped); we turn it ourselves.
+        rb.constraints = RigidbodyConstraints.FreezeRotation;
+        rb.interpolation = RigidbodyInterpolation.Interpolate;
     }
 
     void FixedUpdate()
@@ -229,6 +242,9 @@ public class Zombie : MonoBehaviour
                 if (NavMesh.SamplePosition(transform.position, out hit, 1.0f, NavMesh.AllAreas))
                 {
                     agent.enabled = true;
+                    agent.updatePosition = false;
+                    agent.updateRotation = false;
+                    repathTimer = 0f;
                 }
                 else
                 {
@@ -245,17 +261,63 @@ public class Zombie : MonoBehaviour
                 if (isShocked) activeSpeed *= 0.85f; // 15% slow (Voltade Level 3)
 
                 agent.speed = activeSpeed;
-                agent.SetDestination(player.transform.position);
-
-                UpdateAnimatorMovement(agent.velocity.magnitude, false);
+                ChasePlayer(activeSpeed);
             }
         }
+    }
+
+    private void ChasePlayer(float activeSpeed)
+    {
+        // Keep the agent's simulated position glued to the real (physics) position
+        Vector3 bodyPos = rb.position;
+        Vector3 offset = agent.nextPosition - bodyPos;
+        offset.y = 0f;
+        if (offset.sqrMagnitude > 1f)
+        {
+            agent.Warp(bodyPos); // pushed far away (crowd, knockback): resync
+        }
+        else
+        {
+            agent.nextPosition = bodyPos;
+        }
+
+        // Recalculate the path a few times per second instead of every physics step
+        repathTimer -= Time.fixedDeltaTime;
+        Vector3 target = player.transform.position;
+        if (repathTimer <= 0f || (target - lastDestination).sqrMagnitude > 0.5f * 0.5f)
+        {
+            agent.SetDestination(target);
+            lastDestination = target;
+            repathTimer = repathInterval;
+        }
+
+        // Steer the Rigidbody towards the agent's desired velocity (only horizontally, gravity stays)
+        Vector3 desired = agent.desiredVelocity;
+        desired.y = 0f;
+        if (desired.sqrMagnitude > activeSpeed * activeSpeed)
+        {
+            desired = desired.normalized * activeSpeed;
+        }
+
+        Vector3 current = rb.linearVelocity;
+        Vector3 horizontal = new Vector3(current.x, 0f, current.z);
+        horizontal = Vector3.MoveTowards(horizontal, desired, acceleration * Time.fixedDeltaTime);
+        rb.linearVelocity = new Vector3(horizontal.x, current.y, horizontal.z);
+
+        // Turn smoothly towards the walking direction
+        if (horizontal.sqrMagnitude > 0.04f)
+        {
+            Quaternion look = Quaternion.LookRotation(horizontal.normalized, Vector3.up);
+            rb.MoveRotation(Quaternion.Slerp(rb.rotation, look, turnSpeed * Time.fixedDeltaTime));
+        }
+
+        UpdateAnimatorMovement(horizontal.magnitude, false);
     }
 
     private void UpdateAnimatorMovement(float speed, bool knockedBack)
     {
         if (animator == null) return;
-        animator.SetFloat(SpeedHash, speed);
+        animator.SetFloat(SpeedHash, speed, 0.1f, Time.fixedDeltaTime);
         animator.SetBool(IsKnockedBackHash, knockedBack);
     }
 
