@@ -5,7 +5,7 @@ using UnityEngine.InputSystem;
 public class PlayerWeaponManager : MonoBehaviour
 {
     [Header("Weapon Slots")]
-    public WeaponData[] weaponSlots = new WeaponData[2]; // Two slots (carrying 2 weapons max)
+    public WeaponData[] weaponSlots = new WeaponData[2]; // Supports any slot count configured in Inspector
     private int currentSlotIndex = 0;
 
     [Header("Weapon Holder Joint")]
@@ -20,9 +20,9 @@ public class PlayerWeaponManager : MonoBehaviour
     public Animator animator;
 
     // Runtime tracking ammo for each slot
-    private int[] magazineAmmo = new int[2];
-    private int[] reserveAmmo = new int[2];
-    
+    private int[] magazineAmmo;
+    private int[] reserveAmmo;
+
     // Instantiated 3D model of the current weapon
     private GameObject currentVisualInstance;
     private float lastShootTime = 0f;
@@ -32,9 +32,18 @@ public class PlayerWeaponManager : MonoBehaviour
     private PlayerHealth playerHealth;
     private PlayerAnimationController animController;
 
-    public WeaponData CurrentWeapon => weaponSlots[currentSlotIndex];
-    public int CurrentClipAmmo => magazineAmmo[currentSlotIndex];
-    public int CurrentReserveAmmo => reserveAmmo[currentSlotIndex];
+    public WeaponData CurrentWeapon => (weaponSlots != null && weaponSlots.Length > 0 && currentSlotIndex >= 0 && currentSlotIndex < weaponSlots.Length)
+        ? weaponSlots[currentSlotIndex]
+        : null;
+
+    public int CurrentClipAmmo => (magazineAmmo != null && magazineAmmo.Length > currentSlotIndex && currentSlotIndex >= 0)
+        ? magazineAmmo[currentSlotIndex]
+        : 0;
+
+    public int CurrentReserveAmmo => (reserveAmmo != null && reserveAmmo.Length > currentSlotIndex && currentSlotIndex >= 0)
+        ? reserveAmmo[currentSlotIndex]
+        : 0;
+
     public bool IsReloading => isReloading;
 
     private bool IsPlayerDead => playerHealth != null && playerHealth.currentHealth <= 0f;
@@ -49,6 +58,16 @@ public class PlayerWeaponManager : MonoBehaviour
         {
             animController.animator = animator;
         }
+
+        int slotCount = (weaponSlots != null && weaponSlots.Length > 0) ? weaponSlots.Length : 1;
+        if (weaponSlots == null || weaponSlots.Length == 0)
+        {
+            weaponSlots = new WeaponData[slotCount];
+        }
+
+        magazineAmmo = new int[slotCount];
+        reserveAmmo = new int[slotCount];
+        currentSlotIndex = Mathf.Clamp(currentSlotIndex, 0, slotCount - 1);
 
         // Initialize ammo for any starting weapons in slots
         for (int i = 0; i < weaponSlots.Length; i++)
@@ -154,7 +173,7 @@ public class PlayerWeaponManager : MonoBehaviour
     public void TryReload()
     {
         if (IsPlayerDead || isReloading || CurrentWeapon == null || CurrentWeapon.isMelee) return;
-        
+
         // Don't reload if magazine is full or reserve is empty
         if (magazineAmmo[currentSlotIndex] >= CurrentWeapon.magazineSize) return;
         if (reserveAmmo[currentSlotIndex] <= 0)
@@ -199,42 +218,41 @@ public class PlayerWeaponManager : MonoBehaviour
 
     public void SwitchWeapon()
     {
-        if (isReloading) return;
+        if (isReloading || weaponSlots == null || weaponSlots.Length == 0) return;
 
-        currentSlotIndex = (currentSlotIndex + 1) % 2;
+        currentSlotIndex = (currentSlotIndex + 1) % weaponSlots.Length;
         UpdateActiveWeaponModel();
         Debug.Log($"[Weapon] Switched to Slot {currentSlotIndex + 1}: {(CurrentWeapon != null ? CurrentWeapon.weaponName : "Empty")}");
     }
 
     public void EquipWeapon(WeaponData newWeapon)
     {
-        if (isReloading) return;
+        if (isReloading || newWeapon == null || weaponSlots == null || weaponSlots.Length == 0) return;
 
         // Clone the weapon to prevent asset modifications at runtime
         WeaponData instanceData = newWeapon.Clone();
 
         // Check if there is an empty slot first
-        if (weaponSlots[0] == null)
+        int targetSlot = -1;
+        for (int i = 0; i < weaponSlots.Length; i++)
         {
-            weaponSlots[0] = instanceData;
-            magazineAmmo[0] = instanceData.magazineSize;
-            reserveAmmo[0] = instanceData.maxAmmo;
-            currentSlotIndex = 0;
+            if (weaponSlots[i] == null)
+            {
+                targetSlot = i;
+                break;
+            }
         }
-        else if (weaponSlots[1] == null)
+
+        // If all slots are full, replace the current active slot
+        if (targetSlot == -1)
         {
-            weaponSlots[1] = instanceData;
-            magazineAmmo[1] = instanceData.magazineSize;
-            reserveAmmo[1] = instanceData.maxAmmo;
-            currentSlotIndex = 1;
+            targetSlot = currentSlotIndex;
         }
-        else
-        {
-            // Both slots are full, replace the current active slot
-            weaponSlots[currentSlotIndex] = instanceData;
-            magazineAmmo[currentSlotIndex] = instanceData.magazineSize;
-            reserveAmmo[currentSlotIndex] = instanceData.maxAmmo;
-        }
+
+        weaponSlots[targetSlot] = instanceData;
+        magazineAmmo[targetSlot] = instanceData.magazineSize;
+        reserveAmmo[targetSlot] = instanceData.maxAmmo;
+        currentSlotIndex = targetSlot;
 
         UpdateActiveWeaponModel();
         Debug.Log($"[Weapon] Equipped {newWeapon.weaponName} in Slot {currentSlotIndex + 1}!");
@@ -431,11 +449,11 @@ public class PlayerWeaponManager : MonoBehaviour
 
         // Apply physical impact and damage to the zombie
         zombie.TakeHit(
-            direction.normalized, 
-            CurrentWeapon.baseKnockbackForce, 
-            CurrentWeapon.GetDamage(), 
-            isFire, 
-            isElectric, 
+            direction.normalized,
+            CurrentWeapon.baseKnockbackForce,
+            CurrentWeapon.GetDamage(),
+            isFire,
+            isElectric,
             isPoison
         );
     }

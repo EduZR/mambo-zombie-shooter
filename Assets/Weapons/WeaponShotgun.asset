@@ -22,7 +22,7 @@ MonoBehaviour:
   baseRange: 25
   magazineSize: 6
   maxAmmo: 80
-  visualPrefab: {fileID: 1345453787564450841, guid: 36ac2e1ad33bc5642ba6dc20a5cee509, type: 3}
+  visualPrefab: {fileID: 8899582280056955256, guid: 5069411f188d124498ba34b400e13d04, type: 3}
   hasScope: 0
   hasBarrel: 0
   hasGrip: 0

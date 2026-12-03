@@ -1,0 +1,28 @@
+%YAML 1.1
+%TAG !u! tag:unity3d.com,2011:
+--- !u!114 &11400000
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 0}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: 2dfeecf2d07a8a24693a4bc7dae742ec, type: 3}
+  m_Name: WeaponRifle
+  m_EditorClassIdentifier: Assembly-CSharp::WeaponData
+  weaponName: Rifle
+  weaponType: 3
+  purchaseCost: 1000
+  isMelee: 0
+  baseDamage: 25
+  baseFireRate: 0.1
+  baseKnockbackForce: 5
+  baseRange: 25
+  magazineSize: 30
+  maxAmmo: 800
+  visualPrefab: {fileID: 3240555894011317010, guid: d2c063704569c224089ea988ae619147, type: 3}
+  hasScope: 0
+  hasBarrel: 0
+  hasGrip: 0
