@@ -14,6 +14,7 @@ public class PlayerWeaponManager : MonoBehaviour
 
     [Header("Reload Settings")]
     public float baseReloadDuration = 1.8f;
+    public bool infiniteReserveAmmo = true;
     private bool isReloading = false;
 
     [Header("Animation")]
@@ -45,6 +46,7 @@ public class PlayerWeaponManager : MonoBehaviour
         : 0;
 
     public bool IsReloading => isReloading;
+    public bool HasInfiniteReserve => infiniteReserveAmmo;
 
     private bool IsPlayerDead => playerHealth != null && playerHealth.currentHealth <= 0f;
 
@@ -174,9 +176,9 @@ public class PlayerWeaponManager : MonoBehaviour
     {
         if (IsPlayerDead || isReloading || CurrentWeapon == null || CurrentWeapon.isMelee) return;
 
-        // Don't reload if magazine is full or reserve is empty
+        // Don't reload if magazine is already full
         if (magazineAmmo[currentSlotIndex] >= CurrentWeapon.magazineSize) return;
-        if (reserveAmmo[currentSlotIndex] <= 0)
+        if (!infiniteReserveAmmo && reserveAmmo[currentSlotIndex] <= 0)
         {
             Debug.Log("[Weapon] Cannot reload! No reserve ammo remaining.");
             return;
@@ -194,11 +196,24 @@ public class PlayerWeaponManager : MonoBehaviour
 
         yield return new WaitForSeconds(duration);
 
-        int needed = CurrentWeapon.magazineSize - magazineAmmo[currentSlotIndex];
-        int toLoad = Mathf.Min(needed, reserveAmmo[currentSlotIndex]);
+        if (CurrentWeapon == null)
+        {
+            isReloading = false;
+            yield break;
+        }
 
-        magazineAmmo[currentSlotIndex] += toLoad;
-        reserveAmmo[currentSlotIndex] -= toLoad;
+        if (infiniteReserveAmmo)
+        {
+            magazineAmmo[currentSlotIndex] = CurrentWeapon.magazineSize;
+        }
+        else
+        {
+            int needed = CurrentWeapon.magazineSize - magazineAmmo[currentSlotIndex];
+            int toLoad = Mathf.Min(needed, reserveAmmo[currentSlotIndex]);
+
+            magazineAmmo[currentSlotIndex] += toLoad;
+            reserveAmmo[currentSlotIndex] -= toLoad;
+        }
 
         isReloading = false;
         Debug.Log("[Weapon] Reload complete!");

@@ -440,14 +440,32 @@ public class UIManager : MonoBehaviour
         }
 
         int clip = weaponManager.CurrentClipAmmo;
-        int reserve = weaponManager.CurrentReserveAmmo;
 
         if (weaponManager.IsReloading)
         {
             ammoText.text = $"{nameUpper}\nRECARGANDO...";
             ammoText.color = new Color(1f, 0.85f, 0.2f);
+            return;
         }
-        else if (clip <= 0 && reserve <= 0)
+
+        if (weaponManager.HasInfiniteReserve)
+        {
+            if (clip <= 0)
+            {
+                ammoText.text = $"{nameUpper}\n0 / {weapon.magazineSize} (¡RECARGA!)";
+                ammoText.color = new Color(1f, 0.55f, 0.15f);
+            }
+            else
+            {
+                ammoText.text = $"{nameUpper}\n{clip} / {weapon.magazineSize}";
+                ammoText.color = Color.white;
+            }
+            return;
+        }
+
+        int reserve = weaponManager.CurrentReserveAmmo;
+
+        if (clip <= 0 && reserve <= 0)
         {
             ammoText.text = $"{nameUpper}\n0 / 0 (SIN BALAS)";
             ammoText.color = new Color(1f, 0.3f, 0.3f);
