@@ -46,6 +46,7 @@ public class PlayerWeaponManager : MonoBehaviour
         : 0;
 
     public bool IsReloading => isReloading;
+    public float ReloadProgress { get; private set; } = 0f;
     public bool HasInfiniteReserve => infiniteReserveAmmo;
 
     private bool IsPlayerDead => playerHealth != null && playerHealth.currentHealth <= 0f;
@@ -146,6 +147,10 @@ public class PlayerWeaponManager : MonoBehaviour
         // Check ammunition
         if (magazineAmmo[currentSlotIndex] <= 0)
         {
+            if (GameAudioManager.Instance != null)
+            {
+                GameAudioManager.Instance.PlayEmptyClick();
+            }
             Debug.Log("[Weapon] Click! Out of ammo. Press R to reload.");
             return;
         }
@@ -153,6 +158,10 @@ public class PlayerWeaponManager : MonoBehaviour
         lastShootTime = Time.time;
         magazineAmmo[currentSlotIndex]--;
         TriggerShootAnimation();
+        if (GameAudioManager.Instance != null)
+        {
+            GameAudioManager.Instance.PlayWeaponShot(CurrentWeapon.weaponType);
+        }
 
         // Trigger the appropriate fire mechanism
         switch (CurrentWeapon.weaponType)
@@ -180,6 +189,10 @@ public class PlayerWeaponManager : MonoBehaviour
         if (magazineAmmo[currentSlotIndex] >= CurrentWeapon.magazineSize) return;
         if (!infiniteReserveAmmo && reserveAmmo[currentSlotIndex] <= 0)
         {
+            if (GameAudioManager.Instance != null)
+            {
+                GameAudioManager.Instance.PlayEmptyClick();
+            }
             Debug.Log("[Weapon] Cannot reload! No reserve ammo remaining.");
             return;
         }
@@ -190,15 +203,33 @@ public class PlayerWeaponManager : MonoBehaviour
     private IEnumerator ReloadCoroutine()
     {
         isReloading = true;
-        float duration = CurrentWeapon.GetReloadDuration(baseReloadDuration);
+        ReloadProgress = 0f;
+        float duration = Mathf.Max(0.05f, CurrentWeapon.GetReloadDuration(baseReloadDuration));
         TriggerReloadAnimation();
+        if (GameAudioManager.Instance != null)
+        {
+            GameAudioManager.Instance.PlayReloadStart();
+        }
         Debug.Log($"[Weapon] Reloading current weapon... ({duration}s)");
 
-        yield return new WaitForSeconds(duration);
+        float elapsed = 0f;
+        while (elapsed < duration)
+        {
+            if (IsPlayerDead || CurrentWeapon == null)
+            {
+                isReloading = false;
+                ReloadProgress = 0f;
+                yield break;
+            }
+            elapsed += Time.deltaTime;
+            ReloadProgress = Mathf.Clamp01(elapsed / duration);
+            yield return null;
+        }
 
         if (CurrentWeapon == null)
         {
             isReloading = false;
+            ReloadProgress = 0f;
             yield break;
         }
 
@@ -215,7 +246,12 @@ public class PlayerWeaponManager : MonoBehaviour
             reserveAmmo[currentSlotIndex] -= toLoad;
         }
 
+        ReloadProgress = 0f;
         isReloading = false;
+        if (GameAudioManager.Instance != null)
+        {
+            GameAudioManager.Instance.PlayReloadComplete();
+        }
         Debug.Log("[Weapon] Reload complete!");
     }
 

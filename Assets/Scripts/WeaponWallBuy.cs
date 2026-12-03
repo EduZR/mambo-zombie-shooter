@@ -79,6 +79,10 @@ public class WeaponWallBuy : MonoBehaviour
 
         if (ScoreManager.Instance.SpendPoints(finalCost))
         {
+            if (GameAudioManager.Instance != null)
+            {
+                GameAudioManager.Instance.PlayPurchaseSuccess();
+            }
             if (alreadyOwns)
             {
                 targetWeaponManager.RefillReserveAmmo(ownedSlotIndex);
@@ -102,6 +106,10 @@ public class WeaponWallBuy : MonoBehaviour
         else
         {
             Debug.Log($"[Wall Buy] Insufficient points! Need {finalCost} PTS.");
+            if (GameAudioManager.Instance != null)
+            {
+                GameAudioManager.Instance.PlayPurchaseDenied();
+            }
             if (UIManager.Instance != null)
             {
                 UIManager.Instance.ShowInteractionFeedback($"Puntos insuficientes (${finalCost} PTS)", new Color(1f, 0.35f, 0.35f));

@@ -40,6 +40,11 @@ public class MysteryBox : MonoBehaviour
         }
     }
 
+    void OnDestroy()
+    {
+        CleanVisualInstance();
+    }
+
     void Update()
     {
         if (!isPlayerInside || targetWeaponManager == null) return;
@@ -86,11 +91,19 @@ public class MysteryBox : MonoBehaviour
 
         if (ScoreManager.Instance.SpendPoints(cost))
         {
+            if (GameAudioManager.Instance != null)
+            {
+                GameAudioManager.Instance.PlayPurchaseSuccess();
+            }
             activeBoxCoroutine = StartCoroutine(CycleWeaponsCoroutine());
         }
         else
         {
             Debug.Log($"[Mystery Box] Insufficient points! Need {cost} PTS.");
+            if (GameAudioManager.Instance != null)
+            {
+                GameAudioManager.Instance.PlayPurchaseDenied();
+            }
             if (UIManager.Instance != null)
             {
                 UIManager.Instance.ShowInteractionFeedback($"Puntos insuficientes (${cost} PTS)", new Color(1f, 0.35f, 0.35f));
@@ -122,6 +135,10 @@ public class MysteryBox : MonoBehaviour
 
             // Instantly instantiate visual prefab
             SpawnVisualPlaceholder(tempWeapon.visualPrefab);
+            if (GameAudioManager.Instance != null)
+            {
+                GameAudioManager.Instance.PlayBoxTick();
+            }
 
             yield return new WaitForSeconds(cycleInterval);
             
@@ -176,6 +193,10 @@ public class MysteryBox : MonoBehaviour
         // Equip the weapon
         string equippedName = selectedWeapon.weaponName;
         targetWeaponManager.EquipWeapon(selectedWeapon);
+        if (GameAudioManager.Instance != null)
+        {
+            GameAudioManager.Instance.PlayReloadComplete();
+        }
 
         // Reset Box State
         CleanVisualInstance();
@@ -195,8 +216,8 @@ public class MysteryBox : MonoBehaviour
 
         if (prefab != null && weaponSpawnPoint != null)
         {
-            currentVisualInstance = Instantiate(prefab, weaponSpawnPoint.position, weaponSpawnPoint.rotation, weaponSpawnPoint);
-            currentVisualInstance.transform.localPosition = Vector3.zero;
+            // Spawn in world space so non-uniform scale on the MysteryBox root never squashes or skews rotating 3D weapons
+            currentVisualInstance = Instantiate(prefab, weaponSpawnPoint.position, weaponSpawnPoint.rotation);
 
             // Make sure all attachments are active for the preview/cycle stage
             Transform scope = currentVisualInstance.transform.Find("Scope");

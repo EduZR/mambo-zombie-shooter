@@ -126,6 +126,10 @@ public class WeaponAttachmentStation : MonoBehaviour
             // Sync visual meshes (toggles Scope, Barrel, Grip 3D children on the weapon model)
             targetWeaponManager.UpdateVisualAttachments();
             RefreshInteractionPrompt();
+            if (GameAudioManager.Instance != null)
+            {
+                GameAudioManager.Instance.PlayPurchaseSuccess();
+            }
 
             if (UIManager.Instance != null)
             {
@@ -135,6 +139,10 @@ public class WeaponAttachmentStation : MonoBehaviour
         else
         {
             Debug.Log($"[Attachment Station] Insufficient points! Need {cost} PTS.");
+            if (GameAudioManager.Instance != null)
+            {
+                GameAudioManager.Instance.PlayPurchaseDenied();
+            }
             if (UIManager.Instance != null)
             {
                 UIManager.Instance.ShowInteractionFeedback($"Puntos insuficientes (${cost} PTS)", new Color(1f, 0.35f, 0.35f));

@@ -142,6 +142,10 @@ public class VendingMachine : MonoBehaviour
         {
             ApplyUpgrade();
             RefreshInteractionPrompt();
+            if (GameAudioManager.Instance != null)
+            {
+                GameAudioManager.Instance.PlayPurchaseSuccess();
+            }
             if (UIManager.Instance != null)
             {
                 int newLvl = GetPlayerPerkLevel();
@@ -151,6 +155,10 @@ public class VendingMachine : MonoBehaviour
         else
         {
             Debug.Log($"[Vending Machine] Insufficient points! Need {currentCost} PTS.");
+            if (GameAudioManager.Instance != null)
+            {
+                GameAudioManager.Instance.PlayPurchaseDenied();
+            }
             if (UIManager.Instance != null)
             {
                 UIManager.Instance.ShowInteractionFeedback($"Puntos insuficientes (${currentCost} PTS)", new Color(1f, 0.35f, 0.35f));

@@ -1,4 +1,5 @@
 using UnityEngine;
+using UnityEngine.AI;
 
 public class WaveManager : MonoBehaviour
 {
@@ -18,6 +19,7 @@ public class WaveManager : MonoBehaviour
     private int zombiesSpawned = 0;
     private bool isResting = false;
 
+    private NavMeshPath spawnPath;
     private Zombie activeBossInstance = null;
     private bool bossSpawnedInThisRound = false;
 
@@ -31,6 +33,14 @@ public class WaveManager : MonoBehaviour
         if (player != null)
         {
             playerTransform = player.transform;
+        }
+        else
+        {
+            PlayerHealth playerHealth = FindObjectOfType<PlayerHealth>();
+            if (playerHealth != null)
+            {
+                playerTransform = playerHealth.transform;
+            }
         }
         
         Debug.Log($"Round {currentRound} Started!");
@@ -112,10 +122,7 @@ public class WaveManager : MonoBehaviour
 
     void SpawnZombie(bool isBoss)
     {
-        float angle = Random.Range(0f, Mathf.PI * 2);
-        float x = Mathf.Cos(angle) * spawnRadius;
-        float z = Mathf.Sin(angle) * spawnRadius;
-        Vector3 spawnPosition = new Vector3(playerTransform.position.x + x, playerTransform.position.y, playerTransform.position.z + z);
+        Vector3 spawnPosition = FindValidSpawnPosition();
 
         GameObject newEnemy = Instantiate(zombiePrefab, spawnPosition, Quaternion.identity);
         
@@ -150,6 +157,59 @@ public class WaveManager : MonoBehaviour
                 zombiesSpawned++;
             }
         }
+    }
+
+    private Vector3 FindValidSpawnPosition()
+    {
+        const float minArenaX = -22.5f;
+        const float maxArenaX = 22.5f;
+        const float minArenaZ = -32.5f;
+        const float maxArenaZ = 12.5f;
+        const float minPlayerDist = 6.5f;
+
+        // Player's position on the NavMesh, used to make sure each spawn can actually
+        // walk to the player (rejects isolated NavMesh islands such as crypt roofs)
+        bool hasPlayerNavPos = NavMesh.SamplePosition(playerTransform.position, out NavMeshHit playerNavHit, 3.0f, NavMesh.AllAreas);
+        if (spawnPath == null) spawnPath = new NavMeshPath();
+
+        for (int attempt = 0; attempt < 12; attempt++)
+        {
+            float angle = Random.Range(0f, Mathf.PI * 2f);
+            float dist = Random.Range(spawnRadius * 0.85f, spawnRadius * 1.2f);
+            float candidateX = Mathf.Clamp(playerTransform.position.x + Mathf.Cos(angle) * dist, minArenaX, maxArenaX);
+            float candidateZ = Mathf.Clamp(playerTransform.position.z + Mathf.Sin(angle) * dist, minArenaZ, maxArenaZ);
+            Vector3 candidate = new Vector3(candidateX, playerTransform.position.y, candidateZ);
+
+            if (NavMesh.SamplePosition(candidate, out NavMeshHit hit, 4.0f, NavMesh.AllAreas))
+            {
+                Vector2 flatDelta = new Vector2(hit.position.x - playerTransform.position.x, hit.position.z - playerTransform.position.z);
+                if (flatDelta.sqrMagnitude < minPlayerDist * minPlayerDist) continue;
+
+                if (hasPlayerNavPos)
+                {
+                    bool reachable = NavMesh.CalculatePath(hit.position, playerNavHit.position, NavMesh.AllAreas, spawnPath)
+                                     && spawnPath.status == NavMeshPathStatus.PathComplete;
+                    if (!reachable) continue;
+                }
+
+                return hit.position + Vector3.up * 0.1f;
+            }
+        }
+
+        // Fallback clamped to arena bounds and snapped to NavMesh if available
+        float fallbackAngle = Random.Range(0f, Mathf.PI * 2f);
+        Vector3 fallback = new Vector3(
+            Mathf.Clamp(playerTransform.position.x + Mathf.Cos(fallbackAngle) * spawnRadius, minArenaX, maxArenaX),
+            playerTransform.position.y,
+            Mathf.Clamp(playerTransform.position.z + Mathf.Sin(fallbackAngle) * spawnRadius, minArenaZ, maxArenaZ)
+        );
+
+        if (NavMesh.SamplePosition(fallback, out NavMeshHit fallbackHit, 6.0f, NavMesh.AllAreas))
+        {
+            return fallbackHit.position + Vector3.up * 0.1f;
+        }
+
+        return fallback;
     }
 
     void StartRest()
