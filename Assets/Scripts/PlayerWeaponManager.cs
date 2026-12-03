@@ -89,7 +89,7 @@ public class PlayerWeaponManager : MonoBehaviour
 
     void Update()
     {
-        if (IsPlayerDead || CurrentWeapon == null || isReloading) return;
+        if (IsPlayerDead || GameMenuController.IsInputBlocked || CurrentWeapon == null || isReloading) return;
 
         // New Input System references
         var mouse = Mouse.current;
@@ -340,8 +340,14 @@ public class PlayerWeaponManager : MonoBehaviour
         if (CurrentWeapon.visualPrefab != null)
         {
             currentVisualInstance = Instantiate(CurrentWeapon.visualPrefab, weaponHolder.position, weaponHolder.rotation, weaponHolder);
-            currentVisualInstance.transform.localPosition = Vector3.zero;
-            currentVisualInstance.transform.localRotation = Quaternion.identity;
+            currentVisualInstance.transform.localPosition = CurrentWeapon.gripPositionOffset;
+            currentVisualInstance.transform.localRotation = Quaternion.Euler(CurrentWeapon.gripRotationOffset);
+
+            // Ensure decorative weapon colliders (e.g. Sword prefab) never collide with the player's Rigidbody
+            foreach (Collider col in currentVisualInstance.GetComponentsInChildren<Collider>())
+            {
+                col.enabled = false;
+            }
 
             // Sync visual attachments
             UpdateVisualAttachments();

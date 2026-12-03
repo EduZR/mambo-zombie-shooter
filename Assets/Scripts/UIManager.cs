@@ -100,6 +100,7 @@ public class UIManager : MonoBehaviour
         EnsureInteractionPromptExists();
         EnsureOverheadReloadIndicatorExists();
         EnsureMobileActionButtons();
+        GameMenuController.EnsureExists(scoreText != null ? scoreText.font : null);
 
         if (announcementText != null)
         {

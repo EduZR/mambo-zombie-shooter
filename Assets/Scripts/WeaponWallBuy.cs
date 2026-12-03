@@ -28,7 +28,7 @@ public class WeaponWallBuy : MonoBehaviour
     void Update()
     {
         // PC Interaction: Press E to buy
-        if (isPlayerInside && targetWeaponManager != null)
+        if (isPlayerInside && targetWeaponManager != null && !GameMenuController.IsInputBlocked)
         {
             RefreshInteractionPrompt();
 
@@ -41,6 +41,7 @@ public class WeaponWallBuy : MonoBehaviour
 
     void HandleTap(LeanFinger finger)
     {
+        if (GameMenuController.IsInputBlocked) return;
         // Mobile Interaction: Tap right side of the screen
         if (isPlayerInside && targetWeaponManager != null && finger.StartScreenPosition.x > Screen.width / 2f)
         {

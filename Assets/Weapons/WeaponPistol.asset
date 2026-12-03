@@ -23,6 +23,8 @@ MonoBehaviour:
   magazineSize: 8
   maxAmmo: 80
   visualPrefab: {fileID: 592637581031958872, guid: b7c66b984e6c79c45b0fb482df97e50b, type: 3}
+  gripPositionOffset: {x: -0.12, y: 0.05, z: 0.15}
+  gripRotationOffset: {x: 0, y: 0, z: 0}
   hasScope: 0
   hasBarrel: 0
   hasGrip: 0

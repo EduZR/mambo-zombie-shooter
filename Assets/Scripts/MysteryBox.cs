@@ -47,7 +47,7 @@ public class MysteryBox : MonoBehaviour
 
     void Update()
     {
-        if (!isPlayerInside || targetWeaponManager == null) return;
+        if (!isPlayerInside || targetWeaponManager == null || GameMenuController.IsInputBlocked) return;
 
         RefreshInteractionPrompt();
 
@@ -60,6 +60,7 @@ public class MysteryBox : MonoBehaviour
 
     void HandleTap(LeanFinger finger)
     {
+        if (GameMenuController.IsInputBlocked) return;
         // Mobile Interaction: Tap right side of the screen
         if (isPlayerInside && targetWeaponManager != null && finger.StartScreenPosition.x > Screen.width / 2f)
         {

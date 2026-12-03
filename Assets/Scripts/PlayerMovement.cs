@@ -59,7 +59,7 @@ public class PlayerMovement : MonoBehaviour
 
     void Update()
     {
-        if (playerHealth != null && playerHealth.currentHealth <= 0f)
+        if ((playerHealth != null && playerHealth.currentHealth <= 0f) || GameMenuController.IsInputBlocked)
         {
             currentMoveInput = Vector3.zero;
             return;
@@ -190,6 +190,7 @@ public class PlayerMovement : MonoBehaviour
     // Trigger Dash via Mobile Double Tap
     private void HandleTap(LeanFinger finger)
     {
+        if (GameMenuController.IsInputBlocked) return;
         if (hasBluePerk && finger.TapCount == 2)
         {
             TriggerDash();

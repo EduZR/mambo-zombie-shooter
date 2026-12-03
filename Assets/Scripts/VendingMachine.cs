@@ -37,7 +37,7 @@ public class VendingMachine : MonoBehaviour
 
     void Update()
     {
-        if (!isPlayerInside) return;
+        if (!isPlayerInside || GameMenuController.IsInputBlocked) return;
 
         RefreshInteractionPrompt();
 
@@ -50,6 +50,7 @@ public class VendingMachine : MonoBehaviour
 
     void HandleTap(LeanFinger finger)
     {
+        if (GameMenuController.IsInputBlocked) return;
         // Mobile Input: Tap on the right side of the screen while standing near the machine
         if (isPlayerInside && finger.StartScreenPosition.x > Screen.width / 2f)
         {

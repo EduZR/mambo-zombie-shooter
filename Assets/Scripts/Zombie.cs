@@ -64,6 +64,7 @@ public class Zombie : MonoBehaviour
     private static readonly int DieHash = Animator.StringToHash("Die");
 
     public bool IsImmobilized => stunTimer > 0f;
+    public bool IsDead => isDead;
 
     void Start()
     {
@@ -502,10 +503,14 @@ public class Zombie : MonoBehaviour
             PropagateFire(pc);
         }
 
-        // Award points for killing a zombie
+        // Award points and track kill count
         if (ScoreManager.Instance != null)
         {
             ScoreManager.Instance.AddPoints(100);
+            if (!instantDestroy)
+            {
+                ScoreManager.Instance.RegisterKill();
+            }
         }
 
         if (instantDestroy || animator == null)

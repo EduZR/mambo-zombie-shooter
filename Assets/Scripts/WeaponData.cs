@@ -33,6 +33,8 @@ public class WeaponData : ScriptableObject
 
     [Header("Visual Model")]
     public GameObject visualPrefab; // Prefab representing the weapon (must contain child shapes like Scope, Barrel, Grip)
+    public Vector3 gripPositionOffset = Vector3.zero;
+    public Vector3 gripRotationOffset = Vector3.zero;
 
     [Header("Runtime Attachments")]
     [HideInInspector] public bool hasScope = false;
@@ -71,6 +73,8 @@ public class WeaponData : ScriptableObject
         clone.hasScope = false;
         clone.hasBarrel = false;
         clone.hasGrip = false;
+        clone.gripPositionOffset = this.gripPositionOffset;
+        clone.gripRotationOffset = this.gripRotationOffset;
         return clone;
     }
 }
