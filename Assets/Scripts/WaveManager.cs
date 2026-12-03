@@ -1,12 +1,19 @@
 using UnityEngine;
+using UnityEngine.AI;
 
 public class WaveManager : MonoBehaviour
 {
     [Header("Wave Configuration")]
     public GameObject zombiePrefab;
-    public float spawnInterval = 1.5f; 
-    public float spawnRadius = 12f; 
+    public float spawnInterval = 1.5f;
+    public float spawnRadius = 12f;
+    public float minSpawnDistance = 5f;
     public float restTime = 5f; // Seconds of peace between rounds
+
+    [Header("Arena Bounds (Fallback if walls not found)")]
+    public Vector2 arenaMinXZ = new Vector2(-23f, -33.5f);
+    public Vector2 arenaMaxXZ = new Vector2(23.5f, 13.5f);
+    public float wallPadding = 1.5f;
 
     [Header("Progression")]
     public int currentRound = 1;
@@ -32,8 +39,46 @@ public class WaveManager : MonoBehaviour
         {
             playerTransform = player.transform;
         }
-        
-        Debug.Log($"Round {currentRound} Started!");
+
+        DetectArenaWallBounds();
+
+        Debug.Log($"Round {currentRound} Started! Arena bounds X:[{arenaMinXZ.x:F1}, {arenaMaxXZ.x:F1}] Z:[{arenaMinXZ.y:F1}, {arenaMaxXZ.y:F1}]");
+    }
+
+    private void DetectArenaWallBounds()
+    {
+        GameObject eastWall = GameObject.Find("ParedEste");
+        GameObject westWall = GameObject.Find("ParedOeste");
+        GameObject northWall = GameObject.Find("ParedNorte");
+        GameObject southWall = GameObject.Find("ParedSur");
+
+        if (eastWall != null)
+        {
+            Collider c = eastWall.GetComponent<Collider>();
+            float innerX = c != null ? c.bounds.min.x : eastWall.transform.position.x - 1f;
+            arenaMaxXZ.x = innerX - wallPadding;
+        }
+
+        if (westWall != null)
+        {
+            Collider c = westWall.GetComponent<Collider>();
+            float innerX = c != null ? c.bounds.max.x : westWall.transform.position.x + 1f;
+            arenaMinXZ.x = innerX + wallPadding;
+        }
+
+        if (northWall != null)
+        {
+            Collider c = northWall.GetComponent<Collider>();
+            float innerZ = c != null ? c.bounds.min.z : northWall.transform.position.z - 1f;
+            arenaMaxXZ.y = innerZ - wallPadding;
+        }
+
+        if (southWall != null)
+        {
+            Collider c = southWall.GetComponent<Collider>();
+            float innerZ = c != null ? c.bounds.max.z : southWall.transform.position.z + 1f;
+            arenaMinXZ.y = innerZ + wallPadding;
+        }
     }
 
     void Update()
@@ -61,24 +106,27 @@ public class WaveManager : MonoBehaviour
             {
                 SpawnZombie(true);
             }
-            
+
             // Check if boss died
-            if (bossSpawnedInThisRound && activeBossInstance == null)
+            if (bossSpawnedInThisRound && (activeBossInstance == null || activeBossInstance.IsDead))
             {
                 Debug.Log("BOSS DEFEATED! Clearing remaining minions...");
-                
-                // Clear all minion zombies in scene
+
+                // Clear all living minion zombies in scene (leave boss death animation intact)
                 Zombie[] remainingZombies = FindObjectsOfType<Zombie>();
                 foreach (Zombie z in remainingZombies)
                 {
-                    if (z != null) Destroy(z.gameObject);
+                    if (z != null && z != activeBossInstance && !z.IsDead)
+                    {
+                        Destroy(z.gameObject);
+                    }
                 }
-                
+
                 StartRest();
                 return;
             }
 
-            // Spawn normal zombies as minions continuously
+            // Spawn normal zombies as minions continuously while boss is alive
             timer += Time.deltaTime;
             if (timer >= spawnInterval)
             {
@@ -91,10 +139,10 @@ public class WaveManager : MonoBehaviour
         // 3. NORMAL ROUND LOGIC
         int zombiesForThisRound = baseZombies + (currentRound * zombiesPerRound);
 
-        // Round end verification for normal rounds
+        // Round end verification for normal rounds (ignore corpses playing death animation)
         if (zombiesSpawned >= zombiesForThisRound)
         {
-            if (FindObjectsOfType<Zombie>().Length == 0)
+            if (!HasLivingZombies())
             {
                 StartRest();
             }
@@ -110,15 +158,83 @@ public class WaveManager : MonoBehaviour
         }
     }
 
+    private bool HasLivingZombies()
+    {
+        Zombie[] zombies = FindObjectsOfType<Zombie>();
+        foreach (Zombie z in zombies)
+        {
+            if (z != null && !z.IsDead)
+            {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private Vector3 GetValidSpawnPosition()
+    {
+        Vector3 playerPos = playerTransform.position;
+        float baseAngle = Random.Range(0f, Mathf.PI * 2f);
+        const int attempts = 16;
+
+        // Try evenly-spaced angles around a random start offset to find an in-bounds NavMesh position
+        for (int i = 0; i < attempts; i++)
+        {
+            float angle = baseAngle + (i * (Mathf.PI * 2f / attempts));
+            Vector3 candidate = new Vector3(
+                playerPos.x + Mathf.Cos(angle) * spawnRadius,
+                playerPos.y,
+                playerPos.z + Mathf.Sin(angle) * spawnRadius
+            );
+
+            // Reject candidates outside the walled arena
+            if (candidate.x < arenaMinXZ.x || candidate.x > arenaMaxXZ.x ||
+                candidate.z < arenaMinXZ.y || candidate.z > arenaMaxXZ.y)
+            {
+                continue;
+            }
+
+            // Snap to NavMesh so zombies don't spawn inside obstacles
+            if (NavMesh.SamplePosition(candidate, out NavMeshHit hit, 3f, NavMesh.AllAreas))
+            {
+                if (hit.position.x >= arenaMinXZ.x && hit.position.x <= arenaMaxXZ.x &&
+                    hit.position.z >= arenaMinXZ.y && hit.position.z <= arenaMaxXZ.y &&
+                    Vector3.Distance(new Vector3(hit.position.x, playerPos.y, hit.position.z), playerPos) >= minSpawnDistance)
+                {
+                    return hit.position;
+                }
+            }
+            else
+            {
+                return candidate;
+            }
+        }
+
+        // Safe fallback: pick point towards arena center away from the player and clamp inside walls
+        Vector3 arenaCenter = new Vector3((arenaMinXZ.x + arenaMaxXZ.x) * 0.5f, playerPos.y, (arenaMinXZ.y + arenaMaxXZ.y) * 0.5f);
+        Vector3 dirToCenter = (arenaCenter - playerPos);
+        dirToCenter.y = 0f;
+        if (dirToCenter.sqrMagnitude < 0.01f) dirToCenter = Vector3.forward;
+        dirToCenter.Normalize();
+
+        Vector3 fallback = playerPos + dirToCenter * Mathf.Max(minSpawnDistance, spawnRadius * 0.75f);
+        fallback.x = Mathf.Clamp(fallback.x, arenaMinXZ.x, arenaMaxXZ.x);
+        fallback.z = Mathf.Clamp(fallback.z, arenaMinXZ.y, arenaMaxXZ.y);
+
+        if (NavMesh.SamplePosition(fallback, out NavMeshHit fallbackHit, 5f, NavMesh.AllAreas))
+        {
+            return fallbackHit.position;
+        }
+
+        return fallback;
+    }
+
     void SpawnZombie(bool isBoss)
     {
-        float angle = Random.Range(0f, Mathf.PI * 2);
-        float x = Mathf.Cos(angle) * spawnRadius;
-        float z = Mathf.Sin(angle) * spawnRadius;
-        Vector3 spawnPosition = new Vector3(playerTransform.position.x + x, playerTransform.position.y, playerTransform.position.z + z);
+        Vector3 spawnPosition = GetValidSpawnPosition();
 
         GameObject newEnemy = Instantiate(zombiePrefab, spawnPosition, Quaternion.identity);
-        
+
         Zombie zombieScript = newEnemy.GetComponent<Zombie>();
         if (zombieScript != null)
         {
@@ -137,9 +253,9 @@ public class WaveManager : MonoBehaviour
                 // Double their physical scale
                 newEnemy.transform.localScale = new Vector3(2f, 2f, 2f);
                 // Miniboss gets 3x scaled HP
-                zombieScript.ScaleStats(3f, 1f, 1f); 
+                zombieScript.ScaleStats(3f, 1f, 1f);
                 zombieScript.isBoss = true;
-                
+
                 activeBossInstance = zombieScript;
                 bossSpawnedInThisRound = true;
 
@@ -167,7 +283,7 @@ public class WaveManager : MonoBehaviour
         timer = 0f;
         bossSpawnedInThisRound = false;
         activeBossInstance = null;
-        
+
         if (currentRound % 5 == 0)
         {
             Debug.Log($"ROUND {currentRound}: PREPARE FOR THE BOSS!");

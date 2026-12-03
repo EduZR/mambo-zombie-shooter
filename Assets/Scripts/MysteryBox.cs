@@ -197,6 +197,12 @@ public class MysteryBox : MonoBehaviour
         {
             currentVisualInstance = Instantiate(prefab, weaponSpawnPoint.position, weaponSpawnPoint.rotation, weaponSpawnPoint);
             currentVisualInstance.transform.localPosition = Vector3.zero;
+            currentVisualInstance.transform.localRotation = Quaternion.identity;
+
+            foreach (Collider col in currentVisualInstance.GetComponentsInChildren<Collider>())
+            {
+                col.enabled = false;
+            }
 
             // Make sure all attachments are active for the preview/cycle stage
             Transform scope = currentVisualInstance.transform.Find("Scope");

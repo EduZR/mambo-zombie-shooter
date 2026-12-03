@@ -89,8 +89,8 @@ public class CompanionAI : MonoBehaviour
 
         foreach (Zombie z in zombies)
         {
-            // Ignore zombies that are already immobilized
-            if (z != null && !z.IsImmobilized)
+            // Ignore zombies that are dead or already immobilized
+            if (z != null && !z.IsDead && !z.IsImmobilized)
             {
                 float dist = Vector3.Distance(transform.position, z.transform.position);
                 if (dist < minDistance)
@@ -105,18 +105,21 @@ public class CompanionAI : MonoBehaviour
     void AttackZombie()
     {
         if (targetZombie == null) return;
+
+        Zombie scriptZombie = targetZombie.GetComponent<Zombie>();
+        if (scriptZombie == null || scriptZombie.IsDead)
+        {
+            targetZombie = null;
+            return;
+        }
         
         float distance = Vector3.Distance(transform.position, targetZombie.position);
 
         if (distance <= biteRange)
         {
             // Bite the zombie! (deal damage instead of stunning)
-            Zombie scriptZombie = targetZombie.GetComponent<Zombie>();
-            if (scriptZombie != null)
-            {
-                scriptZombie.TakeHit(Vector3.zero, 0f, biteDamage, null);
-                Debug.Log($"Companion bit a zombie for {biteDamage} damage!");
-            }
+            scriptZombie.TakeHit(Vector3.zero, 0f, biteDamage, null);
+            Debug.Log($"Companion bit a zombie for {biteDamage} damage!");
             
             // Stop movement, start cooldown, and return to player
             if (agent != null && agent.enabled && agent.isOnNavMesh)

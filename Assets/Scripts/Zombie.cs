@@ -64,6 +64,7 @@ public class Zombie : MonoBehaviour
     private static readonly int DieHash = Animator.StringToHash("Die");
 
     public bool IsImmobilized => stunTimer > 0f;
+    public bool IsDead => isDead;
 
     void Start()
     {
